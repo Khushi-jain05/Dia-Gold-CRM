@@ -177,6 +177,7 @@ MENU: list[MenuGroup] = [
         ("advance_options", "Advance Options"),
         ("audit_log", "Audit Log"),
         ("whatsapp_log", "WhatsApp Log"),
+        ("o2d_sheet", "O2D Google Sheet"),
         ("change_password", "Change Password"),
     ]),
     _g("reports", "Reports", [

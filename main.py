@@ -21,6 +21,23 @@ if DEMO:
         shutil.rmtree(_demo_dir)
     os.environ["DIAGOLD_DATA_DIR"] = str(_demo_dir)
 
+
+def _o2d_sync_once() -> int:
+    """DiaGoldCRM --o2d-sync: one O2D Google Sheet sync and out - for Windows
+    Task Scheduler on the server, so the sheet stays current even when nobody
+    has the app open (2 Dec 2026)."""
+    from diagold.db.session import SessionLocal, init_db
+    from diagold.services import o2d_sheet
+    init_db()
+    with SessionLocal() as s:
+        ok, text = o2d_sheet.run_and_log(s)
+    print(text)
+    return 0 if ok else 1
+
+
+if "--o2d-sync" in sys.argv:
+    sys.exit(_o2d_sync_once())
+
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from diagold import APP_NAME
@@ -76,6 +93,8 @@ def main() -> int:
         if DEMO:
             window.setWindowTitle(window.windowTitle() + "  —  DEMO DATA (testing)")
         window.show()
+        from diagold.ui.o2d import start_auto_sync
+        start_auto_sync(window)   # O2D Google Sheet, on the PC chosen for it
         app.exec()
 
         if not window._relogin_requested():

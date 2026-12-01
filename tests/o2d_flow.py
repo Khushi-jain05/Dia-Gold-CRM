@@ -1,0 +1,189 @@
+"""O2D Google Sheet sync (2 Dec 2026) against a stand-in for Google.
+
+    python tests/o2d_flow.py
+
+Runs on its own throw-away database with the demo jobs. The stand-in keeps
+the sheet as {(tab, column, row): value}, the way the Sheets API would.
+"""
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+os.environ["DIAGOLD_DATA_DIR"] = tempfile.mkdtemp(prefix="diagold-o2d-")
+
+from datetime import date
+
+from sqlalchemy import select
+
+from diagold.db.session import SessionLocal, init_db
+init_db()
+from diagold.services.demo_data import load_demo
+with SessionLocal() as _s:
+    load_demo(_s)
+    _s.commit()
+from diagold.db.models import Job, JobStep, JobVoucher, ManufacturingProcess, O2DSync
+from diagold.services import o2d_sheet as O
+from diagold.services import settings
+
+fails, passes = [], 0
+
+
+def check(label, got, want):
+    global passes
+    if got == want:
+        passes += 1
+        print("  PASS", label, got)
+    else:
+        fails.append(label)
+        print("  FAIL", label, got, f"(want {want})")
+
+
+class FakeSheet:
+    def __init__(self):
+        self.cells: dict[tuple[str, str, int], str] = {}
+        self.form: list[list[str]] = []
+        self.calls = 0
+        self.down = False
+
+    def get_columns(self, tab, cols, first):
+        self._hit()
+        out = {}
+        for c in cols:
+            rows = [r for (t, cc, r) in self.cells if t == tab and cc == c and r >= first]
+            n = max(rows) - first + 1 if rows else 0
+            out[c] = [self.cells.get((tab, c, first + i), "") for i in range(n)]
+        return out
+
+    def write_cells(self, tab, cells):
+        self._hit()
+        for c, r, v in cells:
+            self.cells[(tab, c, r)] = v
+
+    def append_rows(self, tab, rows):
+        self._hit()
+        self.form += rows
+
+    def _hit(self):
+        if self.down:
+            raise O.SheetError("Could not reach Google (internet?)")
+        self.calls += 1
+
+    def row(self, r):
+        return {c: v for (t, c, rr), v in self.cells.items() if rr == r and t == O.DEFAULT_MAIN_TAB}
+
+
+MAIN = O.DEFAULT_MAIN_TAB
+sheet = FakeSheet()
+# The sheet already has job 28853 on row 9, typed by hand, and an older job on row 7.
+sheet.cells.update({(MAIN, "A", 7): "17/08/2026", (MAIN, "G", 7): "29057",
+                    (MAIN, "A", 9): "21/09/2026", (MAIN, "B", 9): "Mj Dubai (5)",
+                    (MAIN, "G", 9): "28853", (MAIN, "E", 9): "BANG-577"})
+
+with SessionLocal() as s:
+    print("\nO1 first sync: every job, existing rows matched by Job No")
+    r = O.sync(s, sheet)
+    n_jobs = len(O.job_rows(s))
+    check("O1 rows added + updated = jobs", r.rows_added + r.rows_updated, n_jobs)
+    check("O1 28853 updated in its own row", r.rows_updated, 1)
+    row9 = sheet.row(9)
+    check("O1 28853 keeps its typed party", row9.get("B"), "Mj Dubai (5)")
+    check("O1 28853 Casting actual", row9.get("Z"), "2026-09-25 13:42:00")
+    check("O1 28853 Casting status", row9.get("AA"), "Done")
+    check("O1 28853 Setting actual", row9.get("AY"), "2026-09-27 16:07:00")
+    check("O1 28853 setting karigar (CC)", row9.get("CC"), "rakesh sarkar")
+    check("O1 28853 karigar (Ghat issue)", row9.get("M"), "PRASENJIT")
+    check("O1 formulas untouched (Planned / Time Delay)",
+          [c for (t, c, rr) in sheet.cells if rr == 9 and c in ("O", "R", "T", "W", "Y")], [])
+    rows_of = {v: rr for (t, c, rr), v in sheet.cells.items() if c == "G"}
+    new = rows_of["27751"]
+    check("O1 new jobs go after the last used row", min(rr for v, rr in rows_of.items()
+                                                       if v not in ("29057", "28853")), 10)
+    nr = sheet.row(new)
+    check("O1 new row party", nr.get("B"), "OPS")
+    check("O1 new row New/Repeat", nr.get("D"), "New")
+    check("O1 new row SKU", nr.get("E"), "NS-2649")
+    check("O1 new row karat", nr.get("I"), "14 k")
+    check("O1 new row CAD actual", nr.get("P"), "2026-08-20 18:00:00")
+    check("O1 repeat SKU marked Repeat", sheet.row(rows_of["28855"]).get("D"), "Repeat")
+    form_jobs = {(ln[1], ln[2]) for ln in sheet.form}
+    check("O1 Form line for 28853 Casting", ("Prahalad Ji", "28853") in form_jobs, True)
+    check("O1 Form line shape", [ln for ln in sheet.form if ln[2] == "28853" and ln[1] == "Prahalad Ji"],
+          [["2026-09-25 13:42:00", "Prahalad Ji", "28853", "BANG-577", "Done"]])
+    check("O1 no Form line for steps without a doer name",
+          any(ln[1] == "" for ln in sheet.form), False)
+
+    print("\nO2 second sync: nothing changed, nothing sent")
+    before = (dict(sheet.cells), len(sheet.form), sheet.calls)
+    r = O.sync(s, sheet)
+    check("O2 unchanged", (r.rows_added, r.rows_updated, r.form_lines), (0, 0, 0))
+    check("O2 no call to Google", sheet.calls, before[2])
+
+    print("\nO3 a receive in the CRM reaches the sheet on the next sync")
+    job = s.scalar(select(Job).where(Job.job_no == 28350))
+    st = s.scalar(select(JobStep).join(ManufacturingProcess,
+                                       JobStep.process_id == ManufacturingProcess.id)
+                  .where(JobStep.job_id == job.id, ManufacturingProcess.code == "SETTING"))
+    if st is None:
+        p = s.scalar(select(ManufacturingProcess).where(ManufacturingProcess.code == "SETTING"))
+        st = JobStep(job_id=job.id, seq=99, process_id=p.id)
+        s.add(st)
+        s.flush()
+    any_v = s.scalar(select(JobVoucher).where(JobVoucher.job_id == job.id))
+    s.add(JobVoucher(vr_no=99001, kind="receive", job_id=job.id, step_id=st.id,
+                     worker_id=any_v.worker_id, vr_date=date(2026, 12, 2), vr_time="11:30", pcs=1))
+    s.commit()
+    r = O.sync(s, sheet)
+    check("O3 one row updated", (r.rows_added, r.rows_updated), (0, 1))
+    r350 = sheet.row(rows_of["28350"])
+    check("O3 Setting actual", (r350.get("AY"), r350.get("AZ")), ("2026-12-02 11:30:00", "Done"))
+    check("O3 Pooran Ji Done line", sheet.form[-1], ["2026-12-02 11:30:00", "Pooran Ji", "28350",
+                                                      "NS-2968", "Done"])
+
+    print("\nO4 internet down: nothing remembered, sent next time")
+    s.add(JobVoucher(vr_no=99002, kind="receive", job_id=job.id,
+                     step_id=s.scalar(select(JobStep.id).join(
+                         ManufacturingProcess, JobStep.process_id == ManufacturingProcess.id)
+                         .where(JobStep.job_id == job.id, ManufacturingProcess.code == "HANDMADE")),
+                     worker_id=any_v.worker_id, vr_date=date(2026, 12, 2), vr_time="15:00", pcs=1))
+    s.commit()
+    sheet.down = True
+    ok, text = O.run_and_log(s, sheet)
+    check("O4 failed sync reported", (ok, "internet" in text), (False, True))
+    check("O4 last result kept", "Not synced" in settings.get_setting(s, O.LAST_RESULT), True)
+    sheet.down = False
+    ok, text = O.run_and_log(s, sheet)
+    check("O4 sent once back", ok, True)
+    check("O4 Ghat actual now the later receive", sheet.row(rows_of["28350"]).get("AE"),
+          "2026-12-02 15:00:00")
+
+    print("\nO5 the sheet sorted by hand: a CRM row is found again by its Job No")
+    r_old = rows_of["28624"]
+    for (t, c, rr) in list(sheet.cells):
+        if rr == r_old:
+            sheet.cells[(t, c, 500)] = sheet.cells.pop((t, c, rr))
+    rec = s.scalar(select(O2DSync).where(O2DSync.kind == "row", O2DSync.key == "28624"))
+    rec.value_hash = ""
+    s.commit()
+    O.sync(s, sheet)
+    check("O5 written to the moved row, not a new one", sheet.row(500).get("G"), "28624")
+    check("O5 no duplicate", sum(1 for (t, c, rr), v in sheet.cells.items()
+                                 if c == "G" and v == "28624"), 1)
+
+    print("\nO6 settings: doer names and processes")
+    O.save_steps(s, {"polish": {"form": "Buddha Ji", "processes": "FINALPOLISH"},
+                     "daank": {"processes": "DANKCHANGE"}})
+    s.commit()
+    by = {x.key: x for x in O.steps(s)}
+    check("O6 polish doer", (by["polish"].form, by["polish"].processes), ("Buddha Ji", "FINALPOLISH"))
+    check("O6 a step with a process becomes a process step", by["daank"].source, "process")
+    check("O6 sheet id from link", O.sheet_id(
+        "https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz012345/edit#gid=0"),
+        "1AbCdEfGhIjKlMnOpQrStUvWxYz012345")
+    check("O6 karat", (O.karat("14KT CASTING 590"), O.karat("18 KT"), O.karat("SILVER")),
+          ("14 k", "18 k", "SILVER"))
+
+print(f"\nPASSED {passes}  FAILED {len(fails)}: {', '.join(fails) or 'none'}")
+sys.exit(1 if fails else 0)

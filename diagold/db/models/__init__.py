@@ -56,6 +56,7 @@ from diagold.db.models.stock_tools import StockRecon, StockReconScan
 from diagold.db.models.admin import AuditLog, LegacyLink
 from diagold.db.models.service import Complaint, ComplaintLine, GatePass
 from diagold.db.models.messaging import WhatsAppMessage
+from diagold.db.models.o2d import O2DSync
 from diagold.db.models.quotation import Quotation, QuotationLine
 from diagold.db.models.manufacturing import (
     DeletionLog,
@@ -95,7 +96,7 @@ from diagold.db.models.sku import (
 )
 
 __all__ = [
-    "WhatsAppMessage", "Quotation", "QuotationLine",
+    "WhatsAppMessage", "O2DSync", "Quotation", "QuotationLine",
     "Complaint", "ComplaintLine", "GatePass",
     "AuditLog",
     "LegacyLink",

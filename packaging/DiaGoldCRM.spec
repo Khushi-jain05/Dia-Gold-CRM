@@ -39,6 +39,7 @@ hiddenimports = (
     + collect_submodules("openpyxl")      # Excel exports / invoice
     + ["PIL.Image", "PIL.PngImagePlugin", "PIL.JpegImagePlugin"]   # photos in Excel
     + collect_submodules("pymssql") + ["_decimal", "uuid"]   # SQL Server (server.ini)
+    + collect_submodules("google.auth")   # O2D Google Sheet (signs with cryptography)
 )
 
 a = Analysis(
