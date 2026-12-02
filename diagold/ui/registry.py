@@ -138,10 +138,10 @@ REPORT_MENUS: dict[str, list[tuple[str | None, tuple[str, ...]]]] = {
     "purchase.reports": [(None, ("rp_register", "inv_metal_day_book", "inv_stone_day_book",
                                  "account_ledger"))],
     "inventory.metal._reports": [(None, (
-        "metal_analysis", "metal_summary", "worker_metal_balance", "worker_fine_by_head",
+        "raw_material_flow", "metal_analysis", "metal_summary", "worker_metal_balance", "worker_fine_by_head",
         "inv_metal_day_book", "worker_metal_ledger"))],
     "inventory.stone._reports": [(None, (
-        "stone_analysis", "stone_ledger", "job_card_analysis_stone", "inv_stone_day_book", "inv_rtn_os_stone",
+        "raw_material_flow", "stone_analysis", "stone_ledger", "job_card_analysis_stone", "inv_stone_day_book", "inv_rtn_os_stone",
         "worker_stone_ledger", "worker_stone_balance", "location_stone_balance",
         "stone_summary"))],
 }

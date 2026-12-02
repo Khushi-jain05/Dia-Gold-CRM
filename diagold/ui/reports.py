@@ -2181,6 +2181,24 @@ def build_specs() -> dict[str, ReportSpec]:
                  "INV = the location's closing; JC = metal issued against a job not yet with a "
                  "karigar; WIP_PND = jobs waiting for the next process; WIP_@W = job steps out "
                  "with karigars. A job's metal sits with the location it came from."),
+        "raw_material_flow": ReportSpec(
+            key="raw_material_flow", title="Raw Material Flow",
+            columns=static([Col("location", "LOCATION"), Col("type", "TYPE"),
+                            Col("material", "MATERIAL"), Col("unit", "UNIT"),
+                            wt("opening", "OPENING"), wt("op_entry", "OP.ENTRY"),
+                            wt("purchase", "PURCHASE"), wt("issued", "ISSUED"),
+                            wt("received", "RECEIVED"), wt("loss", "LOSS"), wt("sale", "SALE"),
+                            wt("transfer", "TRANSFER"), wt("other", "OTHER"),
+                            Col("uses", "USES", "measure", 3, total=True, color="#B3261E"),
+                            Col("closing", "CLOSING", "measure", 3, total=True, color="#0E6B54"),
+                            pcs("pcs", "CL.PCS")]),
+            query=lambda s, a, b, **_k: SR.raw_material_flow(s, a, b),
+            group_by="head", filter_column="type", negative_key="_negative", show_total=False,
+            note="Purchase - Uses = Balance, location wise (client's list, 1 Dec). Metal in "
+                 "grams per metal, stones in carats per head (DIAMOND / POLKI / COLOR STONE). "
+                 "CLOSING = OPENING + OP.ENTRY + PURCHASE - ISSUED + RECEIVED - LOSS - SALE "
+                 "+ TRANSFER + OTHER. USES = ISSUED - RECEIVED + LOSS + SALE. Subtotals per "
+                 "location and type only - grams and carats are never added together."),
         "stone_summary": ReportSpec(
             key="stone_summary", title="Stone Summary",
             columns=static([Col("location", "LOCATION"), Col("group", "GROUP"),
@@ -2264,7 +2282,7 @@ SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Outstanding", ("inv_rtn_os_stone", "job_os_stone")),
     ("Analysis", ("job_analysis", "process_analysis", "job_card_analysis_stone",
                   "job_stock_analysis")),
-    ("Inventory", ("metal_analysis", "metal_summary", "worker_metal_balance",
+    ("Inventory", ("raw_material_flow", "metal_analysis", "metal_summary", "worker_metal_balance",
                    "worker_fine_by_head", "inv_metal_day_book",
                    "inv_stone_day_book", "transfer_register", "melting_list",
                    "account_ledger")),

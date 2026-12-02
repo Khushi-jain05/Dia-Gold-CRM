@@ -328,3 +328,85 @@ def metal_summary(session: Session, date_to: date) -> list[dict[str, Any]]:
                      if m else None, "where": where, "net_wt": wt.quantize(D3),
                      "fine": fine.quantize(D3), "_negative": wt < 0})
     return rows
+
+
+# -- Raw Material Flow (client's list, 1 Dec 2026, item 1) ----------------------
+# "Flow of Raw Material (Metal, Diamond, Polki, Colour stones):
+#  Purchase - Uses = Balance (Location wise)".
+FLOW_BUCKETS = ("op_entry", "purchase", "issued", "received", "loss", "sale", "transfer",
+                "other")
+_SALE_KINDS = ("metal_sale", "stone_sale", "stone_approval", "stone_sale_return",
+               "stone_approval_return")
+
+
+def flow_bucket(ref_kind: str, kind: str, weight: Decimal) -> str:
+    """Which column of the flow one stock movement belongs to."""
+    rk, k = (ref_kind or "").lower(), (kind or "").lower()
+    if k == "breakage":
+        return "loss"
+    if rk in ("opening", "metal_opening") or k == "opening":
+        return "op_entry"
+    if rk in ("metal_purchase", "stone_purchase"):
+        return "purchase"
+    if rk in _SALE_KINDS:
+        return "sale"
+    if rk == "stock_transfer" or k.startswith("transfer"):
+        return "transfer"
+    if rk in ("metal_issue", "stone_issue"):
+        return "issued"
+    if rk in ("metal_receipt", "stone_receipt", "inv_return"):
+        return "received"
+    if rk in ("bag", "job_voucher"):        # a job's bag / F5 metal: out, or back
+        return "issued" if weight < 0 else "received"
+    return "other"
+
+
+def raw_material_flow(session: Session, date_from: date, date_to: date) -> list[dict[str, Any]]:
+    """Per location, per metal and per stone head (DIAMOND / POLKI / COLOR
+    STONE): OPENING + purchase - uses = CLOSING over the period.
+
+    OP.ENTRY  opening-stock entries made in the period (system start)
+    PURCHASE  metal / stone purchases
+    ISSUED    to karigars and jobs (metal / stone issue, job bags, F5)
+    RECEIVED  back from them (receipts, returns, F5 return)
+    LOSS      broken / lost stones
+    SALE      sold or on approval, less returns
+    TRANSFER  between locations, + in / - out
+    USES      ISSUED - RECEIVED + LOSS + SALE  (what the period used up)
+    Metal in grams, stones in carats (and pieces)."""
+    from diagold.db.models import Metal
+    locs = {l.id: l.name for l in session.scalars(select(Location))}
+    metals = {m.id: m.name for m in session.scalars(select(Metal))}
+    acc: dict[tuple, dict[str, Decimal]] = {}
+    q = select(StockMovement).where(StockMovement.mv_date <= date_to)
+    for m in session.scalars(q):
+        w = _dec(m.weight)
+        if m.material_class == "metal":
+            key = (locs.get(m.location_id, "?"), "METAL", metals.get(m.ref_id, "?"), "g")
+        else:
+            key = (locs.get(m.location_id, "?"), "STONE", (m.stone_group or "OTHER").upper(),
+                   "ct")
+        a = acc.setdefault(key, {k: ZERO for k in ("opening", "closing", "pcs") + FLOW_BUCKETS})
+        a["closing"] += w
+        a["pcs"] += Decimal(m.pcs or 0)
+        if m.mv_date < date_from:
+            a["opening"] += w
+        else:
+            a[flow_bucket(m.ref_kind, m.kind, w)] += w
+    rows = []
+    for (loc, typ, mat, unit), a in sorted(acc.items()):
+        out = {k: -a[k] for k in ("issued", "loss", "sale")}    # shown as positives
+        row = {"location": loc, "type": typ, "material": mat, "unit": unit,
+               "head": f"{loc} · {typ} ({unit})",
+               "opening": a["opening"], "op_entry": a["op_entry"], "purchase": a["purchase"],
+               "issued": out["issued"], "received": a["received"], "loss": out["loss"],
+               "sale": out["sale"], "transfer": a["transfer"], "other": a["other"],
+               "uses": out["issued"] - a["received"] + out["loss"] + out["sale"],
+               "closing": a["closing"],
+               "pcs": int(a["pcs"]) if typ == "STONE" else None}
+        if not any(row[k] for k in ("opening", "op_entry", "purchase", "issued", "received",
+                                    "loss", "sale", "transfer", "other", "closing")):
+            continue
+        row["_negative"] = a["closing"] < 0
+        rows.append(row)
+    return rows
