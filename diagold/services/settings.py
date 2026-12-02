@@ -90,7 +90,7 @@ FLAGS: dict[str, tuple[str, bool]] = {
     # 28 Sept Q3: off = the karigar owes only loss beyond the allowed %, as
     # the legacy Worker Ledger shows; on = every gram lost is owed.
     # Negative stock (28 Sept Q6) is a three-way choice, kept as the setting
-    # "inventory.negative_stock" = block / warn / allow (default warn).
+    # "inventory.negative_stock" = block / warn / allow (default block, 1 Dec).
     # Legacy asks "Save? Yes / No" before every save; staff expect it.
     # 5 Oct T-05 - legacy Option "Client wise price chart applicable"; on by
     # default since 23 Nov (a client on a chart is priced from it at once).
@@ -226,7 +226,8 @@ SETTINGS_TREE: tuple[Setting, ...] = (
             "BELGEE NS-2958 came in at TAG 0). A transfer line ticked Repair (tag 0) is let "
             "through"),
     Setting("Inventory", "inventory.negative_stock", "When a location would go below zero",
-            "choice", "warn", "Warn then allow / block the save / allow silently",
+            "choice", "block", "Block the save (client, 1 Dec: no negative stock) / warn then "
+            "allow / allow silently",
             (("warn", "Warn, then allow"), ("block", "Block the save"),
              ("allow", "Allow silently"))),
     Setting("Others", "opt.multi_currency", "Allow Multi-Currency", "bool", "1",

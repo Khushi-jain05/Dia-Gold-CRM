@@ -29,6 +29,11 @@ init_db()
 from diagold.services.demo_data import load_demo
 with SessionLocal() as _s:
     load_demo(_s)
+    # A replay of the legacy screens, which issued stones the location did not
+    # hold (daank 175 pcs from Primary at 0) - the app blocks that by default
+    # since 1 Dec, so this replay allows it, as the legacy did.
+    from diagold.services import settings as _settings
+    _settings.set_setting(_s, "inventory.negative_stock", "allow")
     _s.commit()
 from diagold.db.models import (Account, DailyMetalRate, Job, JobBagLine, LabourRate, Location,
                                Metal, Order, OrderLine, ProductSku, ProductSkuStone, StoneIssue,
