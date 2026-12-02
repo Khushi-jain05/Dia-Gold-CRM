@@ -10,3 +10,7 @@ dist/
 .DS_Store
 # the shared-server login: one per install, never in git
 server.ini
+
+# Google service-account keys (O2D sheet) - never in git
+google_key*.json
+diagold-o2d-*.json
