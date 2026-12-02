@@ -392,6 +392,11 @@ class AdvanceOptionsWidget(_Screen):
                       "Only adds and fills blanks; a report lists every difference.")
         lg.clicked.connect(self._import_legacy)
         lay.addWidget(lg)
+        tl = QPushButton("Parties to Tally…")
+        tl.setToolTip("The party ledgers (clients, suppliers, karigars) as Tally ledger masters - "
+                      "an XML file for Tally's Import, or sent straight to Tally on the network.")
+        tl.clicked.connect(lambda: TallyPartiesDialog(self).exec())
+        lay.addWidget(tl)
         lay.addStretch(1)
         return w
 
@@ -441,6 +446,95 @@ class AdvanceOptionsWidget(_Screen):
                 return
         _info(self, "Import Stone SKU List", "Added: " + ", ".join(
             f"{k} {v}" for k, v in added.items()) + "\nAlready there: skipped.")
+
+
+class TallyPartiesDialog(QDialog):
+    """Parties to Tally (client's list 1 Dec, next step): which parties, then
+    an XML file for Tally's Import or a direct send to Tally's XML server."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        from diagold.services import tally as T
+        self.T = T
+        self.setWindowTitle("Parties to Tally")
+        self.resize(620, 360)
+        lay = QVBoxLayout(self)
+        self.clients = QCheckBox("Clients (Sundry Debtors)")
+        self.suppliers = QCheckBox("Suppliers (Sundry Creditors)")
+        self.workers = QCheckBox("Karigars / workers (Sundry Creditors)")
+        for b in (self.clients, self.suppliers, self.workers):
+            b.setChecked(True)
+            lay.addWidget(b)
+        form = QFormLayout()
+        with SessionLocal() as s:
+            self.company = QLineEdit(T.company(s))
+            self.url = QLineEdit(T.url(s))
+        self.company.setPlaceholderText("blank = the company open in Tally")
+        form.addRow("Tally company", self.company)
+        form.addRow("Tally address", self.url)
+        lay.addLayout(form)
+        note = QLabel("File: Tally ▸ Import ▸ Masters (Prime) or Gateway ▸ Import Data ▸ Masters "
+                      "(ERP 9). Send: Tally open on that PC with its XML server on (port 9000). "
+                      "Only the party masters (name, group, address, state, GSTIN, PAN, contact, "
+                      "credit days, opening balance) - no bills.")
+        note.setWordWrap(True)
+        note.setObjectName("Muted")
+        lay.addWidget(note)
+        self.out = QLabel("")
+        self.out.setWordWrap(True)
+        lay.addWidget(self.out, 1)
+        btns = QHBoxLayout()
+        save = QPushButton("Save XML File…")
+        save.setObjectName("Primary")
+        save.clicked.connect(self._save)
+        send = QPushButton("Send to Tally")
+        send.clicked.connect(self._send)
+        close = QPushButton("Close")
+        close.clicked.connect(self.reject)
+        for b in (save, send):
+            btns.addWidget(b)
+        btns.addStretch(1)
+        btns.addWidget(close)
+        lay.addLayout(btns)
+
+    def _xml(self) -> tuple[str, int]:
+        kinds = [k for k, b in (("clients", self.clients), ("suppliers", self.suppliers),
+                                ("workers", self.workers)) if b.isChecked()]
+        with SessionLocal() as s:
+            from diagold.services import settings as ST
+            ST.set_setting(s, self.T.COMPANY, self.company.text().strip())
+            ST.set_setting(s, self.T.URL, self.url.text().strip() or self.T.DEFAULT_URL)
+            s.commit()
+            accs = self.T.parties(s, kinds)
+            return self.T.envelope(accs, self.company.text()), len(accs)
+
+    def _save(self) -> None:
+        xml, n = self._xml()
+        if not n:
+            _warn(self, "Parties to Tally", "No party of the ticked kinds.")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Save for Tally", "DiaGold_Parties_Tally.xml",
+                                              "XML (*.xml)")
+        if path:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(xml)
+            self.out.setText(f"{n} parties saved to {path}. In Tally: Import ▸ Masters.")
+
+    def _send(self) -> None:
+        xml, n = self._xml()
+        if not n:
+            _warn(self, "Parties to Tally", "No party of the ticked kinds.")
+            return
+        try:
+            r = self.T.send(xml, self.url.text().strip() or self.T.DEFAULT_URL)
+        except ConnectionError as exc:
+            _warn(self, "Parties to Tally", str(exc))
+            return
+        text = (f"{n} parties sent - Tally created {r['created']}, altered {r['altered']}, "
+                f"errors {r['errors']}.")
+        if r["first_error"]:
+            text += f"\nFirst error: {r['first_error']}"
+        self.out.setText(text)
 
 
 class _ImportRun(QThread):
