@@ -84,43 +84,53 @@ class FakeSheet:
 
 MAIN = O.DEFAULT_MAIN_TAB
 sheet = FakeSheet()
-# The sheet already has job 28853 on row 9, typed by hand, and an older job on row 7.
-sheet.cells.update({(MAIN, "A", 7): "17/08/2026", (MAIN, "G", 7): "29057",
-                    (MAIN, "A", 9): "21/09/2026", (MAIN, "B", 9): "Mj Dubai (5)",
-                    (MAIN, "G", 9): "28853", (MAIN, "E", 9): "BANG-577",
-                    # P.Start Date and Lead are ARRAYFORMULAs in the heading row
-                    (MAIN, "K", 6): "=ARRAYFORMULA(IF(F7:F=\"\",,F7:F-L7:L))",
-                    (MAIN, "N", 6): "=ARRAYFORMULA(VLOOKUP(E7:E,'Full Kitting'!A:B,2,0))"})
+# The real sheet: rows come from the order sheet - A-F (and H, I) are one formula
+# starting on A7 that fills down; K and N are ARRAYFORMULAs in the heading row;
+# the step Actual / Status are a look-up typed on every row (P7, P8 ...). Job No
+# (G) is typed by hand beside the order. Five of the demo jobs have a row.
+sheet.cells.update({
+    (MAIN, "A", 7): "=INDEX(ImportSheet!$A$1:$F3851,0)", (MAIN, "G", 7): "29057",
+    (MAIN, "K", 6): "=ARRAYFORMULA(IF(F7:F=\"\",,F7:F-L7:L))",
+    (MAIN, "N", 6): "=ARRAYFORMULA(VLOOKUP(E7:E,'Full Kitting'!A:B,2,0))",
+    (MAIN, "P", 7): "=IFERROR(VLOOKUP(G7,FormData!A:C,2,0),\"\")",
+    (MAIN, "P", 8): "=IFERROR(VLOOKUP(G8,FormData!A:C,2,0),\"\")",
+    (MAIN, "G", 9): "28853", (MAIN, "G", 10): "27751", (MAIN, "G", 11): "28350",
+    (MAIN, "G", 12): "28855", (MAIN, "G", 13): "28624"})
+SHEET_OWNED = {"A", "B", "C", "D", "E", "F", "H", "I", "K", "N"}
+_write = FakeSheet.write_cells
+
+
+def _guarded(self, tab, cells):
+    bad = [f"{c}{r}" for c, r, v in cells if c in SHEET_OWNED]
+    if bad:
+        raise O.SheetError(f"Array result was not expanded: typed in {bad[:3]}")
+    self.writes = getattr(self, "writes", 0) + 1
+    _write(self, tab, cells)
+
+
+FakeSheet.write_cells = _guarded
 
 with SessionLocal() as s:
-    print("\nO1 first sync: every job, existing rows matched by Job No")
+    print("\nO1 first sync: rows found by Job No, nothing typed where the sheet fills itself")
     r = O.sync(s, sheet)
     n_jobs = len(O.job_rows(s))
-    check("O1 rows added + updated = jobs", r.rows_added + r.rows_updated, n_jobs)
-    check("O1 28853 updated in its own row", r.rows_updated, 1)
+    check("O1 the five rows on the sheet updated", r.rows_updated, 5)
+    check("O1 the other jobs are reported, no row added", r.not_on_sheet, n_jobs - 5)
+    check("O1 no new row", max(rr for (t, c, rr) in sheet.cells), 13)
     row9 = sheet.row(9)
-    check("O1 28853 keeps its typed party", row9.get("B"), "Mj Dubai (5)")
     check("O1 28853 Casting actual", row9.get("Z"), "2026-09-25 13:42:00")
     check("O1 28853 Casting status", row9.get("AA"), "Done")
     check("O1 28853 Setting actual", row9.get("AY"), "2026-09-27 16:07:00")
     check("O1 28853 setting karigar (CC)", row9.get("CC"), "rakesh sarkar")
     check("O1 28853 karigar (Ghat issue)", row9.get("M"), "PRASENJIT")
-    check("O1 formulas untouched (Planned / Time Delay)",
+    check("O1 Planned / Time Delay untouched",
           [c for (t, c, rr) in sheet.cells if rr == 9 and c in ("O", "R", "T", "W", "Y")], [])
-    rows_of = {v: rr for (t, c, rr), v in sheet.cells.items() if c == "G"}
-    new = rows_of["27751"]
-    check("O1 new jobs go after the last used row", min(rr for v, rr in rows_of.items()
-                                                       if v not in ("29057", "28853")), 10)
-    nr = sheet.row(new)
-    check("O1 new row party", nr.get("B"), "OPS")
-    check("O1 new row New/Repeat", nr.get("D"), "New")
-    check("O1 new row SKU", nr.get("E"), "NS-2649")
-    check("O1 new row karat", nr.get("I"), "14 k")
-    check("O1 new row CAD actual", nr.get("P"), "2026-08-20 18:00:00")
-    check("O1 nothing typed under a heading ARRAYFORMULA (K, N)",
-          [k for k in sheet.cells if k[1] in ("K", "N") and k[2] >= 7], [])
-    check("O1 the note says so", "columns K, N" in r.text(), True)
-    check("O1 repeat SKU marked Repeat", sheet.row(rows_of["28855"]).get("D"), "Repeat")
+    check("O1 27751 CAD actual over the row's look-up", sheet.row(10).get("P"),
+          "2026-08-20 18:00:00")
+    check("O1 nothing under the order formula or a heading ARRAYFORMULA",
+          [k for k in sheet.cells if k[1] in SHEET_OWNED and k[2] >= 8], [])
+    check("O1 the note names the sheet's own columns", "columns A, K, N" in r.text(), True)
+    check("O1 the note names jobs not on the sheet", "not on the sheet yet" in r.text(), True)
     form_jobs = {(ln[1], ln[2]) for ln in sheet.form}
     check("O1 Form line for 28853 Casting", ("Prahalad Ji", "28853") in form_jobs, True)
     check("O1 Form line shape", [ln for ln in sheet.form if ln[2] == "28853" and ln[1] == "Prahalad Ji"],
@@ -128,12 +138,18 @@ with SessionLocal() as s:
     check("O1 no Form line for steps without a doer name",
           any(ln[1] == "" for ln in sheet.form), False)
 
-    print("\nO2 second sync: nothing changed, nothing sent")
-    before = (dict(sheet.cells), len(sheet.form), sheet.calls)
+    print("\nO2 second sync: nothing changed, nothing written")
+    before = (sheet.writes, len(sheet.form))
     r = O.sync(s, sheet)
-    check("O2 unchanged", (r.rows_added, r.rows_updated, r.form_lines), (0, 0, 0))
-    check("O2 no call to Google", sheet.calls, before[2])
+    check("O2 unchanged", (r.rows_updated, r.form_lines, r.unchanged), (0, 0, 5))
+    check("O2 nothing written", (sheet.writes, len(sheet.form)), before)
 
+    print("\nO2b the Job No is typed on the sheet: the job is written next time")
+    sheet.cells[(MAIN, "G", 14)] = "28622"
+    r = O.sync(s, sheet)
+    check("O2b row found and updated", (r.rows_updated, sheet.row(14).get("G")), (1, "28622"))
+
+    rows_of = {v: rr for (t, c, rr), v in sheet.cells.items() if c == "G"}
     print("\nO3 a receive in the CRM reaches the sheet on the next sync")
     job = s.scalar(select(Job).where(Job.job_no == 28350))
     st = s.scalar(select(JobStep).join(ManufacturingProcess,
@@ -149,7 +165,7 @@ with SessionLocal() as s:
                      worker_id=any_v.worker_id, vr_date=date(2026, 12, 2), vr_time="11:30", pcs=1))
     s.commit()
     r = O.sync(s, sheet)
-    check("O3 one row updated", (r.rows_added, r.rows_updated), (0, 1))
+    check("O3 one row updated", r.rows_updated, 1)
     r350 = sheet.row(rows_of["28350"])
     check("O3 Setting actual", (r350.get("AY"), r350.get("AZ")), ("2026-12-02 11:30:00", "Done"))
     check("O3 Pooran Ji Done line", sheet.form[-1], ["2026-12-02 11:30:00", "Pooran Ji", "28350",
@@ -181,7 +197,7 @@ with SessionLocal() as s:
     rec.value_hash = ""
     s.commit()
     O.sync(s, sheet)
-    check("O5 written to the moved row, not a new one", sheet.row(500).get("G"), "28624")
+    check("O5 written to the moved row", sheet.row(500).get("G"), "28624")
     check("O5 no duplicate", sum(1 for (t, c, rr), v in sheet.cells.items()
                                  if c == "G" and v == "28624"), 1)
 

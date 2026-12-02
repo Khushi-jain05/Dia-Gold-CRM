@@ -6,13 +6,14 @@ typed in, and each department marking a job "Done" from a phone app. Now the
 CRM writes it:
 
 * **Main tab** ("Form responses 3", one row per job, data from row 7): the
-  order columns (Timestamp, Party, New/Repeat, SKU, Delivery date, Job No,
-  Color, Karat, Tag No, Karigar) and, for every step, the
-  Actual date-time and "Done". A job the sheet already has (its Job No in
-  column G) keeps its own order columns - only the blanks the CRM knows about
-  are written there; a job the sheet does not have goes on the next empty row.
-  The sheet's own formulas (Planned, Time Delay, Lead, the pending tabs) are
-  never written to.
+  rows themselves come from the order sheet - Timestamp, Party, receiver,
+  Status, SKU, Delivery, Color, Karat are pulled in by the sheet's own formulas
+  and the Job No is typed in column G. The CRM finds a job's row by its Job No
+  and writes, for every step, the Actual date-time and "Done", and the Tag No
+  and karigars. It never adds a row and never types in a column the sheet
+  fills itself (an ARRAYFORMULA in row 6, or one starting on row 7) - one
+  value there stops the formula and empties the whole column (#REF!). A job
+  whose row is not there yet is written once it is.
 * **Form tab** ("Form": Date/Time, Name, Job No, sku, Status): one "Done" line
   per step under the doer's name, as the phone app added it - the Doer Pending
   tab and FormData read these.
@@ -47,12 +48,12 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Iterable
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from diagold.db.models import (Account, Job, JobStep, JobVoucher, ManufacturingProcess, Metal,
-                               O2DSync, Order, OrderLine, ReadyVoucher, ReadyVoucherLine,
-                               StockItem, StoneIssue, StoneIssueLine)
+from diagold.db.models import (Account, Job, JobStep, JobVoucher, ManufacturingProcess,
+                               O2DSync, ReadyVoucher, ReadyVoucherLine, StockItem, StoneIssue,
+                               StoneIssueLine)
 from diagold.db.models.sku import ProductSku
 from diagold.services import settings
 
@@ -105,11 +106,9 @@ STEP_LIST: tuple[Step, ...] = (
     Step("daank", "Daank Polki", "CF", "CG", "", "none"),
     Step("assort_diamond", "Assortment (Diamond)", "CI", "CJ", "", "stone_dia"),
 )
-# Order columns of the main tab.
-COL_TIME, COL_PARTY, COL_NEW, COL_SKU, COL_DELIVERY = "A", "B", "D", "E", "F"
-COL_JOB, COL_COLOR, COL_KARAT, COL_TAG, COL_START, COL_KARIGAR = "G", "H", "I", "J", "K", "M"
+# Columns of the main tab the CRM writes besides the steps.
+COL_JOB, COL_TAG, COL_KARIGAR = "G", "J", "M"
 COL_SET_KARIGAR = "CC"
-ORDER_COLS = (COL_TIME, COL_PARTY, COL_NEW, COL_SKU, COL_DELIVERY, COL_COLOR, COL_KARAT)
 KARIGAR_STEP = "ghat"     # the karigar column shows who has the job at Ghat
 
 
@@ -351,14 +350,11 @@ def _proc_match(p: ManufacturingProcess, wanted: set[str]) -> bool:
 class JobRow:
     job_no: int
     sku: str
-    order: dict[str, str] = field(default_factory=dict)     # order columns
     known: dict[str, str] = field(default_factory=dict)     # tag / karigars
     done: dict[str, datetime] = field(default_factory=dict)  # step -> when
 
-    def cells(self, step_list: list[Step], with_order: bool) -> dict[str, str]:
+    def cells(self, step_list: list[Step]) -> dict[str, str]:
         out = {COL_JOB: str(self.job_no)}
-        if with_order:
-            out.update({k: v for k, v in self.order.items() if v})
         out.update({k: v for k, v in self.known.items() if v})
         for s in step_list:
             when = self.done.get(s.key)
@@ -380,15 +376,7 @@ def job_rows(session: Session, step_list: list[Step] | None = None) -> list[JobR
         return []
     ids = [j.id for j in jobs]
     procs = {p.id: p for p in session.scalars(select(ManufacturingProcess))}
-    metals = {m.id: m.name for m in session.scalars(select(Metal))}
     accounts = {a.id: a.name for a in session.scalars(select(Account))}
-    orders = {o.id: o for o in session.scalars(
-        select(Order).where(Order.id.in_({j.order_id for j in jobs if j.order_id})))}
-    lines = {(ln.order_id, ln.sno): ln for ln in session.scalars(
-        select(OrderLine).where(OrderLine.order_id.in_(list(orders))))} if orders else {}
-    first_job = dict(session.execute(
-        select(Job.product_sku_id, func.min(Job.job_no)).where(Job.product_sku_id.is_not(None))
-        .group_by(Job.product_sku_id)).all())
     skus = {s.id: s.sku_code for s in session.scalars(
         select(ProductSku).where(ProductSku.id.in_({j.product_sku_id for j in jobs
                                                     if j.product_sku_id})))}
@@ -439,22 +427,8 @@ def job_rows(session: Session, step_list: list[Step] | None = None) -> list[JobR
     by_key = {s.key: s for s in step_list}
     out = []
     for j in jobs:
-        o = orders.get(j.order_id)
-        ln = lines.get((j.order_id, j.line_sno)) if o else None
-        party = accounts.get(j.account_id) or (accounts.get(o.account_id) if o else "") or ""
-        if not party and o is not None and o.order_type == "Stock":
-            party = "Stock"
         sku = skus.get(j.product_sku_id, "")
-        delivery = (ln.delivery_date if ln and ln.delivery_date else None) or \
-            (o.delivery_date if o else None) or j.prod_del_date
         row = JobRow(j.job_no, sku)
-        row.order = {
-            COL_TIME: _fmt(j.created_at), COL_PARTY: party,
-            COL_NEW: ("Repeat" if first_job.get(j.product_sku_id, j.job_no) < j.job_no
-                      else "New") if j.product_sku_id else "",
-            COL_SKU: sku, COL_DELIVERY: _fmt(delivery), COL_COLOR: j.colour or "",
-            COL_KARAT: karat(metals.get(j.metal_id, "")),
-        }
         it = pieces.get(j.id)
         if it is not None:
             row.known[COL_TAG] = str(it.stock_no)
@@ -482,6 +456,19 @@ def job_rows(session: Session, step_list: list[Step] | None = None) -> list[JobR
     return out
 
 
+def _sheet_owned(client: Any, tab: str) -> set[str]:
+    """Columns the sheet fills itself, never typed into: an ARRAYFORMULA in the
+    heading row 6 (P.Start Date, Total, Lead, Priority, CRM Name) or one that
+    starts on row 7 and fills down (A-F and H, I from the order sheet, BX, CD).
+    A per-row formula - in row 7 and again in row 8 (the step Actual / Status
+    look-ups) - is the CRM's to replace. One value under an array stops it
+    (#REF!) and empties the whole column."""
+    head = set(client.heading_formulas(tab, FIRST_ROW - 1))
+    r7 = set(client.heading_formulas(tab, FIRST_ROW))
+    r8 = set(client.heading_formulas(tab, FIRST_ROW + 1))
+    return head | (r7 - r8)
+
+
 def _hash(cells: dict[str, str]) -> str:
     return hashlib.sha1(json.dumps(cells, sort_keys=True).encode()).hexdigest()
 
@@ -489,15 +476,15 @@ def _hash(cells: dict[str, str]) -> str:
 # -- the sync --------------------------------------------------------------------
 @dataclass
 class SyncResult:
-    rows_added: int = 0
     rows_updated: int = 0
+    not_on_sheet: int = 0
     form_lines: int = 0
     unchanged: int = 0
     notes: list[str] = field(default_factory=list)
 
     def text(self) -> str:
-        t = (f"{self.rows_added} new job rows, {self.rows_updated} rows updated, "
-             f"{self.form_lines} Done lines on the Form tab, {self.unchanged} unchanged.")
+        t = (f"{self.rows_updated} job rows updated, {self.form_lines} Done lines on the "
+             f"Form tab, {self.unchanged} unchanged, {self.not_on_sheet} not on the sheet yet.")
         return "\n".join([t] + self.notes)
 
 
@@ -512,55 +499,53 @@ def sync(session: Session, client: Any = None, *, now: datetime | None = None) -
     rows = job_rows(session, step_list)
     have = {(r.kind, r.key): r for r in session.scalars(select(O2DSync))}
 
-    # Main tab: only the jobs whose cells changed since the last sync.
+    # Main tab: a job's row comes from the order sheet (A-F, H, I are pulled
+    # in by the sheet's own formulas) and is found here by its Job No (G).
+    # Only the steps - and Tag No / karigars - are written, and only when changed.
     todo = []
     for r in rows:
         rec = have.get(("row", str(r.job_no)))
-        cells = r.cells(step_list, with_order=rec is None or rec.created)
-        h = _hash(cells)
-        if rec is not None and rec.value_hash == h:
+        if rec is not None and rec.value_hash == _hash(r.cells(step_list)):
             res.unchanged += 1
             continue
-        todo.append((r, rec, h))
+        todo.append((r, rec))
     if todo:
-        # A column whose heading (row 6) holds a formula - an ARRAYFORMULA that
-        # fills the whole column (P.Start Date, Total, Lead, Priority, CRM Name)
-        # - is the sheet's own: one value typed under it breaks it (#REF!).
-        own = set(client.heading_formulas(main, FIRST_ROW - 1))
-        if own:
-            res.notes.append("Left to the sheet's own formulas: columns " + ", ".join(sorted(
-                own, key=lambda c: (len(c), c))))
-        cols = client.get_columns(main, ("A", COL_JOB), FIRST_ROW)
-        a_col, g_col = cols.get("A", []), cols.get(COL_JOB, [])
+        own = _sheet_owned(client, main)
+        cols = client.get_columns(main, (COL_JOB,), FIRST_ROW)
         at = {}
-        for i, v in enumerate(g_col):
+        for i, v in enumerate(cols.get(COL_JOB, [])):
             k = v.strip().split(".")[0]
             if k.isdigit():
                 at.setdefault(int(k), FIRST_ROW + i)
-        last = max([FIRST_ROW + i for i, v in enumerate(a_col) if v.strip()]
-                   + [FIRST_ROW + i for i, v in enumerate(g_col) if v.strip()] + [FIRST_ROW - 1])
         writes: list[tuple[str, int, str]] = []
-        for r, rec, h in todo:
+        missing = []
+        for r, rec in todo:
             row = at.get(r.job_no)
-            created = rec.created if rec is not None else False
-            if row is None and rec is not None and rec.created and rec.sheet_row:
-                row = rec.sheet_row
             if row is None:
-                last += 1
-                row, created = last, True
-                res.rows_added += 1
-            else:
-                res.rows_updated += 1
-            cells = {c: v for c, v in r.cells(step_list, with_order=created).items()
-                     if c not in own}
+                missing.append(r.job_no)
+                continue
+            cells = {c: v for c, v in r.cells(step_list).items() if c not in own and c != COL_JOB}
             writes += [(c, row, v) for c, v in cells.items()]
+            res.rows_updated += 1
             if rec is None:
                 rec = O2DSync(kind="row", key=str(r.job_no))
                 session.add(rec)
                 have[("row", rec.key)] = rec
-            rec.sheet_row, rec.created, rec.value_hash = row, created, _hash(cells)
+            rec.sheet_row, rec.created = row, False
+            rec.value_hash = _hash(r.cells(step_list))
             rec.sent_at = now or datetime.now()
-        client.write_cells(main, writes)
+        if writes:
+            client.write_cells(main, writes)
+        if missing:
+            res.not_on_sheet = len(missing)
+            res.notes.append(
+                f"{len(missing)} jobs are not on the sheet yet (no row with that Job No in "
+                f"column G): {', '.join(str(n) for n in missing[:15])}"
+                + (" …" if len(missing) > 15 else "") + ". They are written once the row "
+                "has its Job No.")
+        if own:
+            res.notes.append("Left to the sheet's own formulas: columns "
+                             + ", ".join(sorted(own, key=lambda c: (len(c), c))))
         session.flush()
 
     # Form tab: one Done line per step, once.
