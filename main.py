@@ -95,6 +95,8 @@ def main() -> int:
         window.show()
         from diagold.ui.o2d import start_auto_sync
         start_auto_sync(window)   # O2D Google Sheet, on the PC chosen for it
+        from diagold.ui.updater import StartupCheck
+        window._update_check = StartupCheck(window, login.current_user)   # a newer version?
         app.exec()
 
         if not window._relogin_requested():
