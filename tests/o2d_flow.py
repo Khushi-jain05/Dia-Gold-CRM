@@ -201,6 +201,14 @@ with SessionLocal() as s:
     check("O5 no duplicate", sum(1 for (t, c, rr), v in sheet.cells.items()
                                  if c == "G" and v == "28624"), 1)
 
+    print("\nO5b Send everything again: every row and Done line once more")
+    n_form = len(sheet.form)
+    check("O5b records forgotten", O.forget_sent(s) > 0, True)
+    s.commit()
+    r = O.sync(s, sheet)
+    check("O5b rows written again", r.rows_updated >= 6, True)
+    check("O5b Done lines again", len(sheet.form) - n_form, r.form_lines)
+
     print("\nO6 settings: doer names and processes")
     O.save_steps(s, {"polish": {"form": "Buddha Ji", "processes": "FINALPOLISH"},
                      "daank": {"processes": "DANKCHANGE"}})

@@ -566,6 +566,14 @@ def sync(session: Session, client: Any = None, *, now: datetime | None = None) -
     return res
 
 
+def forget_sent(session: Session) -> int:
+    """Send everything again on the next sync - another sheet linked, or the
+    sheet put back to an earlier version. Returns how many records went."""
+    from sqlalchemy import delete
+    n = session.execute(delete(O2DSync)).rowcount or 0
+    return n
+
+
 def run_and_log(session: Session, client: Any = None) -> tuple[bool, str]:
     """One sync, with its outcome kept for the O2D screen. Never raises."""
     stamp = datetime.now().strftime("%d-%m-%Y %H:%M")

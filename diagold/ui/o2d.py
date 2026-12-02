@@ -58,6 +58,7 @@ class O2DSheetWidget(_Screen):
         self.button("Save", self._save, primary=True)
         self.button("Test Connection", lambda: self._run(True))
         self.button("Sync Now", lambda: self._run(False))
+        self.button("Send Everything Again", self._resend)
         self.button("Exit", self.close_requested.emit, secondary=True)
         self._thread: _SyncRun | None = None
 
@@ -159,6 +160,9 @@ class O2DSheetWidget(_Screen):
         who = getattr(self.user, "username", "")
         with SessionLocal() as s:
             put = lambda k, v: settings.set_setting(s, k, v, who)  # noqa: E731
+            # Another sheet: what was written to the old one is not on it.
+            if O.sheet_id(settings.get_setting(s, O.SHEET, "")) != O.sheet_id(self.sheet.text()):
+                O.forget_sent(s)
             put(O.ENABLED, "1" if self.enabled.isChecked() else "0")
             put(O.SHEET, self.sheet.text().strip())
             put(O.KEY_FILE, self.key.text().strip())
@@ -184,6 +188,20 @@ class O2DSheetWidget(_Screen):
         self.load()
         _info(self, "O2D Google Sheet", "Saved.")
         return True
+
+    def _resend(self) -> None:
+        from PySide6.QtWidgets import QMessageBox
+        if QMessageBox.question(
+                self, "O2D Google Sheet",
+                "Write every job's steps and the Form tab's Done lines again on the next "
+                "sync?\n\nOnly for a sheet put back to an earlier version - on a sheet that "
+                "already has them, the Form tab gets the Done lines twice.") \
+                != QMessageBox.StandardButton.Yes:
+            return
+        with SessionLocal() as s:
+            n = O.forget_sent(s)
+            s.commit()
+        _info(self, "O2D Google Sheet", f"Done ({n} records). Press Sync Now.")
 
     def _run(self, test_only: bool) -> None:
         if self._thread is not None and self._thread.isRunning():
