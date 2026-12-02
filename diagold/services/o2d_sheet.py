@@ -255,10 +255,14 @@ class SheetsClient:
 
     def write_cells(self, tab: str, cells: list[tuple[str, int, str]]) -> None:
         for i in range(0, len(cells), 500):
-            self._call("POST", "/values:batchUpdate", {
-                "valueInputOption": "USER_ENTERED",
-                "data": [{"range": f"{_q(tab)}!{c}{r}", "values": [[v]]}
-                         for c, r, v in cells[i:i + 500]]})
+            part = cells[i:i + 500]
+            try:
+                self._call("POST", "/values:batchUpdate", {
+                    "valueInputOption": "USER_ENTERED",
+                    "data": [{"range": f"{_q(tab)}!{c}{r}", "values": [[v]]}
+                             for c, r, v in part]})
+            except SheetError as exc:
+                raise SheetError(_which_cell(str(exc), tab, part)) from exc
 
     def append_rows(self, tab: str, rows: list[list[str]]) -> None:
         for i in range(0, len(rows), 500):
@@ -266,6 +270,20 @@ class SheetsClient:
                        {"values": rows[i:i + 500]},
                        query={"valueInputOption": "USER_ENTERED",
                               "insertDataOption": "INSERT_ROWS"})
+
+
+def _which_cell(msg: str, tab: str, part: list[tuple[str, int, str]]) -> str:
+    """Google names a refused cell only by its place in the batch ("Invalid
+    data[148]"); say which cell that is, and what to do when it is locked."""
+    m = re.search(r"data\[(\d+)\]", msg)
+    if not m or int(m.group(1)) >= len(part):
+        return msg
+    c, r, _v = part[int(m.group(1))]
+    where = f"{tab}!{c}{r}"
+    if "protected" in msg.lower():
+        return (f"The sheet has {where} locked (Data > Protect sheets and ranges). Add the "
+                "CRM's e-mail to who can edit that protected range, then sync again.\n\n" + msg)
+    return f"{where}: {msg}"
 
 
 def _ssl():
