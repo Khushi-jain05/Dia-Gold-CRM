@@ -75,5 +75,22 @@ with SessionLocal() as s:
                                                          for r in later),
           sorted((r["head"], r["material"], r["closing"]) for r in rows))
 
+with SessionLocal() as s:
+    from diagold.db.models import StoneSku
+    print("\nPolki avg weight chart")
+    d0, d1 = date(2026, 4, 1), date(2026, 12, 31)
+    rows = SR.stone_avg_weight_chart(s, d0, d1)
+    check("polki only", {r["group"] for r in rows}, {"POLKI"})
+    r = next(r for r in rows if r["sku"] == "POLKI 12-14")
+    check("purchase average = wt / pcs", r["bought_avg"], (r["bought_wt"] / r["bought_pcs"]).quantize(Decimal("0.0001")))
+    check("issued 20 pcs 1.6 ct -> 0.08", (r["issued_pcs"], r["issued_avg"]), (20, Decimal("0.0800")))
+    s.get(StoneSku, s.scalar(select(StoneSku.id).where(StoneSku.sku_code == "POLKI 12-14"))).wt_per_pcs = Decimal("0.0700")
+    s.flush()
+    r = next(r for r in SR.stone_avg_weight_chart(s, d0, d1) if r["sku"] == "POLKI 12-14")
+    check("issued vs chart %", (r["diff_pct"], r["_negative"]), (Decimal("14.29"), True))
+    check("size from the code when blank", next(x["size"] for x in rows if x["sku"] == "POLKI 3"), "3")
+    check("all stones wider", len(SR.stone_avg_weight_chart(s, d0, d1, True)) > len(rows), True)
+    s.rollback()
+
 print(f"\nPASSED {passes}  FAILED {len(fails)}: {', '.join(fails) or 'none'}")
 sys.exit(1 if fails else 0)

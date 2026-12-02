@@ -410,3 +410,61 @@ def raw_material_flow(session: Session, date_from: date, date_to: date) -> list[
         row["_negative"] = a["closing"] < 0
         rows.append(row)
     return rows
+
+
+# -- Polki average weight chart (client's list, 1 Dec 2026, item 10) -----------
+def _size_key(size: str) -> tuple:
+    """'K1.5' / '12-14' / '50-55' in their natural order."""
+    import re
+    m = re.search(r"(\d+(?:\.\d+)?)", size or "")
+    return (0, float(m.group(1)), size) if m else (1, 0.0, size or "")
+
+
+def stone_avg_weight_chart(session: Session, date_from: date, date_to: date,
+                           all_groups: bool = False) -> list[dict[str, Any]]:
+    """Per stone size: the chart's Wt/Pcs (Stone SKU master) beside the average
+    weight per piece actually purchased and actually issued in the period, and
+    how far the issued average is from the chart. POLKI only unless all_groups."""
+    from diagold.services.production import stone_group_label
+    cache: dict = {}
+    acc: dict[int, dict[str, Decimal]] = {}
+    q = select(StockMovement).where(StockMovement.material_class == "stone",
+                                    StockMovement.ref_id.is_not(None),
+                                    StockMovement.mv_date >= date_from,
+                                    StockMovement.mv_date <= date_to)
+    for m in session.scalars(q):
+        b = flow_bucket(m.ref_kind, m.kind, _dec(m.weight))
+        if b not in ("purchase", "op_entry", "issued"):
+            continue
+        side = "issued" if b == "issued" else "bought"
+        a = acc.setdefault(m.ref_id, {k: ZERO for k in ("bought_pcs", "bought_wt",
+                                                         "issued_pcs", "issued_wt")})
+        a[f"{side}_pcs"] += abs(Decimal(m.pcs or 0))
+        a[f"{side}_wt"] += abs(_dec(m.weight))
+    rows = []
+    for sku in session.scalars(select(StoneSku).where(StoneSku.is_active == True)):  # noqa: E712
+        group = stone_group_label(session, sku.id, cache=cache)
+        if not all_groups and group != "POLKI":
+            continue
+        a = acc.get(sku.id, {})
+        chart = _dec(sku.wt_per_pcs)
+        size = sku.size or (sku.sku_code.rsplit(" ", 1)[-1] if " " in sku.sku_code else "")
+        bp, bw = a.get("bought_pcs", ZERO), a.get("bought_wt", ZERO)
+        ip, iw = a.get("issued_pcs", ZERO), a.get("issued_wt", ZERO)
+        if not chart and not bp and not ip:
+            continue
+        q4 = Decimal("0.0001")
+        b_avg = (bw / bp).quantize(q4) if bp else None
+        i_avg = (iw / ip).quantize(q4) if ip else None
+        diff = ((i_avg - chart) / chart * 100).quantize(Decimal("0.01")) \
+            if (i_avg is not None and chart) else None
+        rows.append({
+            "group": group, "stone": sku.stone or (sku.sku_code.rsplit(" ", 1)[0]),
+            "size": size, "sku": sku.sku_code, "chart": chart or None,
+            "bought_pcs": int(bp), "bought_wt": bw, "bought_avg": b_avg,
+            "issued_pcs": int(ip), "issued_wt": iw, "issued_avg": i_avg, "diff_pct": diff,
+            "_negative": diff is not None and abs(diff) > 10,
+            "_order": (group, sku.stone or "", _size_key(size)),
+        })
+    rows.sort(key=lambda r: r["_order"])
+    return rows

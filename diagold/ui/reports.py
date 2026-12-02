@@ -2199,6 +2199,24 @@ def build_specs() -> dict[str, ReportSpec]:
                  "CLOSING = OPENING + OP.ENTRY + PURCHASE - ISSUED + RECEIVED - LOSS - SALE "
                  "+ TRANSFER + OTHER. USES = ISSUED - RECEIVED + LOSS + SALE. Subtotals per "
                  "location and type only - grams and carats are never added together."),
+        "polki_avg_weight": ReportSpec(
+            key="polki_avg_weight", title="Polki Avg Weight Chart",
+            columns=static([Col("group", "GROUP"), Col("stone", "STONE"), Col("size", "SIZE"),
+                            Col("chart", "CHART WT/PCS", "measure", 4),
+                            pcs("bought_pcs", "PUR PCS"), wt("bought_wt", "PUR WT"),
+                            Col("bought_avg", "PUR AVG", "measure", 4),
+                            pcs("issued_pcs", "ISS PCS"), wt("issued_wt", "ISS WT"),
+                            Col("issued_avg", "ISS AVG", "measure", 4),
+                            Col("diff_pct", "ISS vs CHART %", "measure", 2)]),
+            query=lambda s, a, b, all_groups=False, **_k: SR.stone_avg_weight_chart(
+                s, a, b, all_groups),
+            options={"all_groups": ("All stones (not only Polki)", False)},
+            group_by="stone", keep_group_order=True, negative_key="_negative",
+            show_total=False,
+            note="Each Polki size: CHART WT/PCS is the Wt/Pcs on the Stone SKU master; PUR AVG "
+                 "and ISS AVG are the weight per piece actually purchased / issued in the "
+                 "period (ct). Red: issued average more than 10% off the chart - the chart may "
+                 "need correcting on the Stone SKU master. Tick All stones for every group."),
         "stone_summary": ReportSpec(
             key="stone_summary", title="Stone Summary",
             columns=static([Col("location", "LOCATION"), Col("group", "GROUP"),
@@ -2297,7 +2315,8 @@ SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Purchase", ("rp_register",)),
     ("Registers", ("metal_loss_register", "stone_loss_register", "dust_register",
                    "wip_register", "wip_process_summary", "wip_stone")),
-    ("Stone", ("location_stone_balance", "stone_summary", "worker_stone_balance")),
+    ("Stone", ("location_stone_balance", "stone_summary", "worker_stone_balance",
+               "polki_avg_weight")),
     ("Karigar", ("worker_metal_ledger", "worker_fine_by_head", "worker_stone_ledger",
                  "worker_stone_balance",
                  "setting_labour_statement", "issue_day_book", "received_day_book")),
