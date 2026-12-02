@@ -100,8 +100,9 @@ def cover() -> str:
 <table class='cover'>
 <tr><th>KYA HAI</th><td>Client ke server (SERVER2) pe naya version lagana, O2D Google Sheet ko CRM
 se jodna, aur purana software band karke poora kaam CRM pe laana — har step, kram se.</td></tr>
-<tr><th>VERSION</th><td><b>{VERSION}</b> (isme: O2D Google Sheet sync, DiaGold25 import fix,
-WhatsApp ka chhota dispatch message, Metal Adjustment, Wastage, Ready Items Purchase grid)</td></tr>
+<tr><th>VERSION</th><td><b>{VERSION}</b> (isme: O2D Google Sheet sync, Raw Material Flow report,
+Polki Avg Weight Chart, Parties to Tally, Software Update (cloud se update), negative stock block,
+DiaGold25 import fix, WhatsApp ka chhota dispatch message)</td></tr>
 <tr><th>KAUN KAREGA</th><td>Hum (TeamViewer se server pe) — jahan client ka kaam hai, wahan
 <b>CLIENT</b> likha hai</td></tr>
 <tr><th>TAIYAR KIYA</th><td>2 December 2026</td></tr>
@@ -178,7 +179,21 @@ khulte hi khud jod deti hai. O2D sync ki setting band rehti hai, to sheet me kuc
     ["Purchase ▸ Ready Items Purchase → New", "Supplier me 2-3 akshar → side me List of Supplier"],
     ["Manufacturing ▸ Issue → F5", "Add Row; Receive pe F5 Metal Return"],
     ["Tools ▸ O2D Google Sheet", "Screen khule (abhi kuch mat bharo — Hissa B)"],
+    ["Inventory ▸ Reports ▸ Raw Material Flow", "Location wise Opening / Purchase / Uses / Closing"],
+    ["Inventory ▸ Stone reports ▸ Polki Avg Weight Chart", "Har Polki size: chart vs asli average"],
+    ["Tools ▸ Software Update", f"\"{VERSION} - up to date\""],
+    ["Tools ▸ Option ▸ Inventory", "\"When a location would go below zero\" = <b>Block the save</b>"],
 ], [45, 55])}
+
+{box("AAGE SE UPDATE — BINA ZIP KE", steps([
+    f"{VERSION} ek baar is tarah haath se lagana hai. Uske baad naya version aane pe admin ko login ke "
+    "thodi der baad message aata hai.",
+    "Server pe (baaki PCs pe app band): <b>Tools ▸ Software Update ▸ Backup and Update Now</b> → Yes. "
+    "CRM backup leta hai, naya version laata hai, band hoke files badalta hai (server.ini / backup.bat "
+    "nahi chhoota) aur khud dobara khulta hai.",
+    "Phir har PC pe wahi button. Internet chahiye.",
+    "Pehli baar ye button chalaate waqt hum TeamViewer pe saath rahenge.",
+]), "green")}
 
 <h3><span class='n'>A7</span>Office ke baaki PCs</h3>
 {steps([
@@ -462,6 +477,9 @@ def appendix() -> str:
     ["O2D setting", "CRM ▸ Tools ▸ O2D Google Sheet"],
     ["Purane se import", "CRM ▸ Tools ▸ Advance Options ▸ Masters Excel ▸ Import from Legacy DIAGOLD"],
     ["Google project", "console.cloud.google.com → project <b>diagold-o2d</b>"],
+    ["Parties to Tally", "CRM ▸ Tools ▸ Advance Options ▸ Masters Excel ▸ Parties to Tally… — XML file "
+     "(Tally: Import ▸ Masters) ya seedha Tally (port 9000)"],
+    ["Software Update", "CRM ▸ Tools ▸ Software Update (sirf admin, Windows app)"],
 ], [30, 70])}
 <h3>Internet chala jaaye to?</h3>
 <p>CRM internet use nahi karta — office ke network se SERVER2 ke SQL Server se judta hai. Internet jaane
