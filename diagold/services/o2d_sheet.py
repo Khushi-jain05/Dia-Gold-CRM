@@ -7,7 +7,7 @@ CRM writes it:
 
 * **Main tab** ("Form responses 3", one row per job, data from row 7): the
   order columns (Timestamp, Party, New/Repeat, SKU, Delivery date, Job No,
-  Color, Karat, Tag No, Production start, Karigar) and, for every step, the
+  Color, Karat, Tag No, Karigar) and, for every step, the
   Actual date-time and "Done". A job the sheet already has (its Job No in
   column G) keeps its own order columns - only the blanks the CRM knows about
   are written there; a job the sheet does not have goes on the next empty row.
@@ -109,8 +109,7 @@ STEP_LIST: tuple[Step, ...] = (
 COL_TIME, COL_PARTY, COL_NEW, COL_SKU, COL_DELIVERY = "A", "B", "D", "E", "F"
 COL_JOB, COL_COLOR, COL_KARAT, COL_TAG, COL_START, COL_KARIGAR = "G", "H", "I", "J", "K", "M"
 COL_SET_KARIGAR = "CC"
-ORDER_COLS = (COL_TIME, COL_PARTY, COL_NEW, COL_SKU, COL_DELIVERY, COL_COLOR, COL_KARAT,
-              COL_START)
+ORDER_COLS = (COL_TIME, COL_PARTY, COL_NEW, COL_SKU, COL_DELIVERY, COL_COLOR, COL_KARAT)
 KARIGAR_STEP = "ghat"     # the karigar column shows who has the job at Ghat
 
 
@@ -253,6 +252,14 @@ class SheetsClient:
             out[c] = [str(v) for v in vals[0]]
         return out
 
+    def heading_formulas(self, tab: str, row: int) -> dict[str, str]:
+        """{column: formula} of one heading row - the sheet's ARRAYFORMULAs."""
+        data = self._call("GET", f"/values/{urllib.parse.quote(f'{_q(tab)}!A{row}:DZ{row}')}",
+                          query={"valueRenderOption": "FORMULA"})
+        vals = (data.get("values") or [[]])[0]
+        return {_col(i): str(v) for i, v in enumerate(vals)
+                if isinstance(v, str) and v.startswith("=")}
+
     def write_cells(self, tab: str, cells: list[tuple[str, int, str]]) -> None:
         for i in range(0, len(cells), 500):
             part = cells[i:i + 500]
@@ -270,6 +277,16 @@ class SheetsClient:
                        {"values": rows[i:i + 500]},
                        query={"valueInputOption": "USER_ENTERED",
                               "insertDataOption": "INSERT_ROWS"})
+
+
+def _col(i: int) -> str:
+    """0 -> A, 25 -> Z, 26 -> AA."""
+    out = ""
+    i += 1
+    while i:
+        i, r = divmod(i - 1, 26)
+        out = chr(65 + r) + out
+    return out
 
 
 def _which_cell(msg: str, tab: str, part: list[tuple[str, int, str]]) -> str:
@@ -436,7 +453,7 @@ def job_rows(session: Session, step_list: list[Step] | None = None) -> list[JobR
             COL_NEW: ("Repeat" if first_job.get(j.product_sku_id, j.job_no) < j.job_no
                       else "New") if j.product_sku_id else "",
             COL_SKU: sku, COL_DELIVERY: _fmt(delivery), COL_COLOR: j.colour or "",
-            COL_KARAT: karat(metals.get(j.metal_id, "")), COL_START: _fmt(j.prod_date),
+            COL_KARAT: karat(metals.get(j.metal_id, "")),
         }
         it = pieces.get(j.id)
         if it is not None:
@@ -506,6 +523,13 @@ def sync(session: Session, client: Any = None, *, now: datetime | None = None) -
             continue
         todo.append((r, rec, h))
     if todo:
+        # A column whose heading (row 6) holds a formula - an ARRAYFORMULA that
+        # fills the whole column (P.Start Date, Total, Lead, Priority, CRM Name)
+        # - is the sheet's own: one value typed under it breaks it (#REF!).
+        own = set(client.heading_formulas(main, FIRST_ROW - 1))
+        if own:
+            res.notes.append("Left to the sheet's own formulas: columns " + ", ".join(sorted(
+                own, key=lambda c: (len(c), c))))
         cols = client.get_columns(main, ("A", COL_JOB), FIRST_ROW)
         a_col, g_col = cols.get("A", []), cols.get(COL_JOB, [])
         at = {}
@@ -527,7 +551,8 @@ def sync(session: Session, client: Any = None, *, now: datetime | None = None) -
                 res.rows_added += 1
             else:
                 res.rows_updated += 1
-            cells = r.cells(step_list, with_order=created)
+            cells = {c: v for c, v in r.cells(step_list, with_order=created).items()
+                     if c not in own}
             writes += [(c, row, v) for c, v in cells.items()]
             if rec is None:
                 rec = O2DSync(kind="row", key=str(r.job_no))

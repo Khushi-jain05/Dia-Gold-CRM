@@ -57,9 +57,16 @@ class FakeSheet:
             out[c] = [self.cells.get((tab, c, first + i), "") for i in range(n)]
         return out
 
+    def heading_formulas(self, tab, row):
+        self._hit()
+        return {c: v for (t, c, r), v in self.cells.items()
+                if t == tab and r == row and str(v).startswith("=")}
+
     def write_cells(self, tab, cells):
         self._hit()
         for c, r, v in cells:
+            if str(self.cells.get((tab, c, 6), "")).startswith("="):
+                raise O.SheetError(f"Array result not expanded: {c}{r}")
             self.cells[(tab, c, r)] = v
 
     def append_rows(self, tab, rows):
@@ -80,7 +87,10 @@ sheet = FakeSheet()
 # The sheet already has job 28853 on row 9, typed by hand, and an older job on row 7.
 sheet.cells.update({(MAIN, "A", 7): "17/08/2026", (MAIN, "G", 7): "29057",
                     (MAIN, "A", 9): "21/09/2026", (MAIN, "B", 9): "Mj Dubai (5)",
-                    (MAIN, "G", 9): "28853", (MAIN, "E", 9): "BANG-577"})
+                    (MAIN, "G", 9): "28853", (MAIN, "E", 9): "BANG-577",
+                    # P.Start Date and Lead are ARRAYFORMULAs in the heading row
+                    (MAIN, "K", 6): "=ARRAYFORMULA(IF(F7:F=\"\",,F7:F-L7:L))",
+                    (MAIN, "N", 6): "=ARRAYFORMULA(VLOOKUP(E7:E,'Full Kitting'!A:B,2,0))"})
 
 with SessionLocal() as s:
     print("\nO1 first sync: every job, existing rows matched by Job No")
@@ -107,6 +117,9 @@ with SessionLocal() as s:
     check("O1 new row SKU", nr.get("E"), "NS-2649")
     check("O1 new row karat", nr.get("I"), "14 k")
     check("O1 new row CAD actual", nr.get("P"), "2026-08-20 18:00:00")
+    check("O1 nothing typed under a heading ARRAYFORMULA (K, N)",
+          [k for k in sheet.cells if k[1] in ("K", "N") and k[2] >= 7], [])
+    check("O1 the note says so", "columns K, N" in r.text(), True)
     check("O1 repeat SKU marked Repeat", sheet.row(rows_of["28855"]).get("D"), "Repeat")
     form_jobs = {(ln[1], ln[2]) for ln in sheet.form}
     check("O1 Form line for 28853 Casting", ("Prahalad Ji", "28853") in form_jobs, True)
