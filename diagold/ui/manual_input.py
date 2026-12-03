@@ -268,6 +268,13 @@ class _Filter(QObject):
                 from diagold.ui.side_list import take_first
                 take_first(combo)
             return False
+        if et == QEvent.Type.KeyPress and ev.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down) \
+                and not ev.modifiers() & Qt.KeyboardModifier.AltModifier:
+            # Up / Down walk the List of ... beside the box (1 Dec call); the
+            # box's own entries never change with them.
+            from diagold.ui.side_list import move
+            move(combo, -1 if ev.key() == Qt.Key.Key_Up else 1)
+            return True
         if et == QEvent.Type.KeyPress and (ev.key() in _BLOCK_KEYS or (
                 ev.key() == Qt.Key.Key_Down
                 and ev.modifiers() & Qt.KeyboardModifier.AltModifier)):

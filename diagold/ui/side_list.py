@@ -96,6 +96,37 @@ def field_label(combo: QComboBox, labels: dict | None = None) -> str:
     return head.text().replace("\n", " ") if head else ""
 
 
+_NAV = "_arrow_picked"      # the list's highlight was moved with the arrow keys
+
+
+def _move(lst: QListWidget, step: int) -> bool:
+    """Up / Down while typing in a pick box (1 Dec call: "keyboard se enter
+    karke select" - not the mouse): the highlight moves in the List of ...;
+    Enter then takes it."""
+    n = lst.count()
+    if n == 0:
+        return False
+    row = lst.currentRow() if lst.property(_NAV) else -1
+    row = min(max(row + step, 0), n - 1)
+    lst.setCurrentRow(row)
+    lst.scrollToItem(lst.item(row))
+    lst.setProperty(_NAV, True)
+    return True
+
+
+def _take(lst: QListWidget, combo: QComboBox, pick) -> bool:
+    if lst.property(_NAV) and lst.currentItem() is not None:
+        item = lst.currentItem()
+        lst.setProperty(_NAV, False)
+        pick(item)
+        return True
+    typed = combo.currentText().strip().casefold()
+    if any(combo.itemText(i).strip().casefold() == typed for i in range(combo.count())):
+        return False
+    pick(lst.item(0))
+    return True
+
+
 class SideList(QWidget):
     def __init__(self, dialog: QWidget, labels: dict[QWidget, str], parent=None):
         super().__init__(parent)
@@ -160,6 +191,7 @@ class SideList(QWidget):
         if combo is None:
             return
         self.list.clear()
+        self.list.setProperty(_NAV, False)
         for i in ranked(combo, typed):
             it = QListWidgetItem(combo.itemText(i))
             it.setData(Qt.ItemDataRole.UserRole, i)
@@ -175,18 +207,21 @@ class SideList(QWidget):
         combo.setFocus()
 
     def take_first(self) -> bool:
-        """Enter in a box whose text names no entry exactly: the first name
-        the list shows goes in (legacy). False when there is nothing to take."""
+        """Enter in a box: the name picked with the arrow keys goes in; else,
+        when the text names no entry exactly, the first name the list shows
+        (legacy). False when there is nothing to take."""
         combo = self.combo
         w = QApplication.focusWidget()
         if combo is None or self._combo_of(w) is not combo or self.list.count() == 0 \
                 or not self.isVisible():
             return False
-        typed = combo.currentText().strip().casefold()
-        if any(combo.itemText(i).strip().casefold() == typed for i in range(combo.count())):
+        return _take(self.list, combo, self._pick)
+
+    def move(self, step: int) -> bool:
+        """Up / Down in the box: the highlight moves in this list."""
+        if self.combo is None or not self.isVisible():
             return False
-        self._pick(self.list.item(0))
-        return True
+        return _move(self.list, step)
 
 
 class FloatingList(QFrame):
@@ -277,6 +312,7 @@ class FloatingList(QFrame):
         if combo is None:
             return
         self.list.clear()
+        self.list.setProperty(_NAV, False)
         try:
             for i in ranked(combo, typed):
                 it = QListWidgetItem(combo.itemText(i))
@@ -296,14 +332,16 @@ class FloatingList(QFrame):
         combo.setFocus()
 
     def take_first(self, combo: QComboBox) -> bool:
-        """Enter: the first name listed goes in when the text names none."""
+        """Enter: the name picked with the arrow keys, else the first name
+        listed when the text names none."""
         if combo is not self.combo or not self.isVisible() or self.list.count() == 0:
             return False
-        typed = combo.currentText().strip().casefold()
-        if any(combo.itemText(i).strip().casefold() == typed for i in range(combo.count())):
+        return _take(self.list, combo, self._pick)
+
+    def move(self, combo: QComboBox, step: int) -> bool:
+        if combo is not self.combo or not self.isVisible():
             return False
-        self._pick(self.list.item(0))
-        return True
+        return _move(self.list, step)
 
 
 _LIST = "_floating_list"
@@ -417,3 +455,12 @@ def install(app: QApplication) -> None:
 def take_first(combo: QComboBox) -> bool:
     fl = floating_for(combo.window(), make=False)
     return fl is not None and fl.take_first(combo)
+
+
+def move(combo: QComboBox, step: int) -> bool:
+    """Up / Down in ``combo``: the highlight moves in its list, if one shows."""
+    side = owner_side_list(combo)
+    if side is not None and side.combo is combo:
+        return side.move(step)
+    fl = floating_for(combo.window(), make=False)
+    return fl is not None and fl.move(combo, step)
