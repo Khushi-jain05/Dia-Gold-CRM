@@ -721,6 +721,19 @@ class BackupWidget(_Screen):
             _info(self, "Backup", f"Copied to {A.copy_backup(self._rows[r]['path'], folder)}")
 
 
+def negative_alerts_spec() -> ReportSpec:
+    return ReportSpec(
+        key="negative_alerts", title="Negative Stock Alerts",
+        columns=static([Col("at", "WHEN"), Col("user", "USER"), Col("voucher", "VOUCHER"),
+                        Col("location", "LOCATION"), Col("item", "ITEM"), Col("job_no", "JOB NO"),
+                        Col("had", "HAD"), Col("now", "WENT TO")]),
+        query=lambda s, a, b, **_k: A.negative_alerts(s, a, b), filter_column="user",
+        negative_key="_negative", date_default="month", show_total=False,
+        note="Every time stock was taken below zero after the warning (Tools ▸ Option ▸ "
+             "Inventory = Warn) - who, when, which voucher, what the location held and what it "
+             "went to. An administrator is told of new ones at login.")
+
+
 def audit_spec() -> ReportSpec:
     return ReportSpec(
         key="audit_log", title="Audit Log",

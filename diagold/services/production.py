@@ -1224,6 +1224,9 @@ def adjust_stock(session: Session, location_id: int, material_class: str,
             f"{_dec(row.weight)} of {what or ref_text or 'this item'} - cannot "
             f"issue {abs(int(d_pcs))} pcs / {abs(_dec(d_wt))}."
         )
+    if taking and ((int(d_pcs) < 0 and new_pcs < 0) or (_dec(d_wt) < 0 and new_wt < 0)):
+        _negative_alert(session, location_id, what or ref_text or "", ref_id, material_class,
+                        row, d_pcs, d_wt, new_pcs, new_wt, ref_kind, ref_no, job_id)
     row.pcs, row.weight = new_pcs, new_wt
     record_movement(session, location_id, material_class, ref_id, int(d_pcs), _dec(d_wt),
                     size=size, ref_text=ref_text, kind=kind, mv_date=mv_date, job_id=job_id,
@@ -1231,6 +1234,44 @@ def adjust_stock(session: Session, location_id: int, material_class: str,
                     account_id=account_id, fine_wt=fine_wt)
     session.flush()
     return row
+
+
+NEGATIVE_ALERT = "negative_stock"
+
+
+def _negative_alert(session: Session, location_id: int, what: str, ref_id: int | None,
+                    material_class: str, row: Any, d_pcs: Any, d_wt: Any, new_pcs: int,
+                    new_wt: Decimal, ref_kind: str, ref_no: int | None,
+                    job_id: int | None) -> None:
+    """Stock taken below zero after the warning (1 Dec video: "warning ke baad
+    bhi koi le le to wo Sir ke paas reflect ho") - kept for the admin."""
+    import json
+    from diagold.db.models import AuditLog
+    from diagold.services import auth
+    loc = session.get(Location, location_id)
+    name = what
+    if not name and ref_id:
+        if material_class == "stone":
+            sku = session.get(StoneSku, ref_id)
+            name = sku.sku_code if sku else ""
+        else:
+            from diagold.db.models import Metal
+            m = session.get(Metal, ref_id)
+            name = m.name if m else ""
+    job = session.get(Job, job_id) if job_id else None
+    u = auth.session_user()
+    session.add(AuditLog(
+        kind=NEGATIVE_ALERT,
+        ref=f"{(ref_kind or 'stock').replace('_', ' ')} {ref_no or ''}".strip()[:80],
+        reason=(f"{loc.name if loc else '?'}: {name or material_class} had {row.pcs} pcs / "
+                f"{_dec(row.weight)}, took {abs(int(d_pcs))} pcs / {abs(_dec(d_wt))} -> "
+                f"{new_pcs} pcs / {new_wt}")[:200],
+        user_id=getattr(u, "id", None),
+        user_name=(getattr(u, "full_name", "") or getattr(u, "username", "") or ""),
+        before_json=json.dumps({"location": loc.name if loc else "", "item": name,
+                                "pcs": int(row.pcs), "weight": str(_dec(row.weight))}),
+        after_json=json.dumps({"pcs": new_pcs, "weight": str(new_wt),
+                               "job_no": job.job_no if job else None})))
 
 
 def record_movement(session: Session, location_id: int, material_class: str,

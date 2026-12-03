@@ -97,6 +97,17 @@ def main() -> int:
         start_auto_sync(window)   # O2D Google Sheet, on the PC chosen for it
         from diagold.ui.updater import StartupCheck
         window._update_check = StartupCheck(window, login.current_user)   # a newer version?
+        if login.current_user.is_superuser:
+            from diagold.db.session import SessionLocal
+            from diagold.services import admin as _admin
+            with SessionLocal() as _s:
+                _n = _admin.unseen_negative_alerts(_s)
+                _s.commit()
+            if _n:
+                QMessageBox.warning(window, "Negative stock",
+                                    f"Stock was taken below zero {_n} time(s) since you last "
+                                    "looked.\n\nTools ▸ Negative Stock Alerts for who, when "
+                                    "and what.")
         app.exec()
 
         if not window._relogin_requested():

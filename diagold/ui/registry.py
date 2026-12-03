@@ -58,6 +58,8 @@ _CUSTOM: dict[str, Callable[[CurrentUser], QWidget]] = {
         "diagold.ui.admin", fromlist=["BackupWidget"]).BackupWidget(user),
     "tools.audit_log": lambda user: ReportWidget(__import__(
         "diagold.ui.admin", fromlist=["audit_spec"]).audit_spec(), user),
+    "tools.negative_alerts": lambda user: ReportWidget(__import__(
+        "diagold.ui.admin", fromlist=["negative_alerts_spec"]).negative_alerts_spec(), user),
     "quotation.day_book": lambda user: ReportWidget(__import__(
         "diagold.ui.quotation", fromlist=["day_book_spec"]).day_book_spec(), user),
     "mrp.mrp": lambda user: ReportWidget(build_specs()["mrp_stone"], user),

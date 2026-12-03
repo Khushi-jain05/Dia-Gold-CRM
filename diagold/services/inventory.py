@@ -106,10 +106,11 @@ def _dec(value: Any) -> Decimal:
 
 
 def negative_mode(session: Session) -> str:
-    """block (default since 1 Dec: "Negative stock not taken" - client's list,
-    item 4) / warn / allow - Tools > Option > Inventory."""
-    mode = settings.get_setting(session, NEGATIVE_SETTING, "block")
-    return mode if mode in NEGATIVE_MODES else "block"
+    """warn / block / allow - Tools > Option > Inventory. Warn by default: the
+    client (1 Dec video) wants a warning, and when someone goes on past it the
+    stock taken below zero shows to the admin (Negative Stock Alerts)."""
+    mode = settings.get_setting(session, NEGATIVE_SETTING, "warn")
+    return mode if mode in NEGATIVE_MODES else "warn"
 
 
 def next_vr_no(session: Session, vr_type: str) -> int:

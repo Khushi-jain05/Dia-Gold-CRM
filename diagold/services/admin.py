@@ -59,6 +59,42 @@ def audit(session: Session, kind: str, ref: str, before: dict, after: dict, reas
     return row
 
 
+NEG_SEEN = "admin.negative_alert_seen"     # the last alert an admin was told of
+
+
+def negative_alerts(session: Session, date_from: date, date_to: date) -> list[dict[str, Any]]:
+    """Stock taken below zero after the warning (1 Dec video) - who, when,
+    which voucher, what the location held and what it went to."""
+    from diagold.services.production import NEGATIVE_ALERT
+    q = (select(AuditLog).where(AuditLog.kind == NEGATIVE_ALERT,
+                                AuditLog.at >= datetime.combine(date_from, datetime.min.time()),
+                                AuditLog.at <= datetime.combine(date_to, datetime.max.time()))
+         .order_by(AuditLog.at.desc()))
+    out = []
+    for a in session.scalars(q):
+        b, af = json.loads(a.before_json or "{}"), json.loads(a.after_json or "{}")
+        out.append({"at": a.at.strftime("%d-%m-%Y %H:%M"), "user": a.user_name or "-",
+                    "voucher": a.ref, "location": b.get("location", ""),
+                    "item": b.get("item", ""), "job_no": af.get("job_no") or "",
+                    "had": f"{b.get('pcs')} pcs / {b.get('weight')}",
+                    "now": f"{af.get('pcs')} pcs / {af.get('weight')}", "_negative": True})
+    return out
+
+
+def unseen_negative_alerts(session: Session) -> int:
+    """How many alerts came since an admin was last told - and mark them told."""
+    from diagold.services import settings as ST
+    from diagold.services.production import NEGATIVE_ALERT
+    from sqlalchemy import func
+    last = int(ST.get_setting(session, NEG_SEEN, "0") or 0)
+    top = session.scalar(select(func.max(AuditLog.id)).where(AuditLog.kind == NEGATIVE_ALERT)) or 0
+    n = session.scalar(select(func.count(AuditLog.id)).where(
+        AuditLog.kind == NEGATIVE_ALERT, AuditLog.id > last)) or 0
+    if top > last:
+        ST.set_setting(session, NEG_SEEN, str(top))
+    return int(n)
+
+
 def audit_rows(session: Session, date_from: date, date_to: date) -> list[dict[str, Any]]:
     # A time range rather than DATE(at), which SQL Server does not have.
     q = select(AuditLog).where(AuditLog.at >= datetime.combine(date_from, time.min),
