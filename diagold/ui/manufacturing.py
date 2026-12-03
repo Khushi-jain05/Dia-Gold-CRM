@@ -319,11 +319,32 @@ class TagListDialog(QDialog):
                 self.title = f"Tag List — MFG Transfer Vr {t.vr_no}"
                 self._add_items(s, mfg.stock_for_transfer(s, t))
         lay.addWidget(QLabel(f"<b>{self.title}</b> — the Stock No is the bar code."))
+        from PySide6.QtWidgets import QComboBox, QSpinBox
+        from diagold.services import settings as _settings
+        from diagold.services import tag_print as TP
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Select Printer"))
+        self.printer = QComboBox()
+        self.printer.setEditable(True)
+        self.printer.setMinimumWidth(280)
+        names = TP.printers()
+        default = _settings.opt(TP.PRINTER).strip()
+        for n in names + ([default] if default and default not in names else []):
+            self.printer.addItem(n)
+        self.printer.setCurrentText(self._pc_printer() or default)
+        self.printer.setToolTip("The Zebra tag printer (a shared one as \\\\PC\\Printer); "
+                                "remembered on this PC")
+        top.addWidget(self.printer, 1)
+        top.addWidget(QLabel("Copies"))
+        self.copies = QSpinBox()
+        self.copies.setRange(1, 99)
+        top.addWidget(self.copies)
+        lay.addLayout(top)
         opts = QHBoxLayout()
         self.o_price = QCheckBox("Print Tag Price")
-        self.o_price.setChecked(True)
         self.o_cref = QCheckBox("C-Ref Barcode")
         self.o_detail = QCheckBox("Detail")
+        self.o_detail.setChecked(True)
         self.o_detail.setToolTip("Put the stone detail (Dia / Polki / CS carats) on the tag")
         self.o_pcs = QCheckBox("Pcs Wise Tag Print")
         for w in (self.o_price, self.o_cref, self.o_detail, self.o_pcs):
@@ -337,14 +358,25 @@ class TagListDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         for label, fn in (("TXT Import (Stock ID)", self._txt_import),
                           ("Clear Tag List", self._clear), ("Create Txt", self._txt),
-                          ("Select Printer", self._to_printer),
+                          ("Save ZPL", self._save_zpl), ("Print List", self._to_printer),
                           ("Print Selected", lambda: self._print(True)),
                           ("Print All", lambda: self._print(False))):
             b = buttons.addButton(label, QDialogButtonBox.ButtonRole.ActionRole)
             b.clicked.connect(fn)
         buttons.rejected.connect(self.reject)
         lay.addWidget(buttons)
+        self._row_items: list[dict] = []
         self._fill()
+
+    # -- the tag printer, remembered per PC (two PCs share two Zebras) ------
+    @staticmethod
+    def _pc_printer() -> str:
+        from PySide6.QtCore import QSettings
+        return str(QSettings("DiaGold", "DiaGoldCRM").value("tag/printer", "") or "")
+
+    def _remember_printer(self, name: str) -> None:
+        from PySide6.QtCore import QSettings
+        QSettings("DiaGold", "DiaGoldCRM").setValue("tag/printer", name)
 
     def _add_items(self, s, stock_items) -> None:
         have = {i["id"] for i in self.items}
@@ -355,13 +387,21 @@ class TagListDialog(QDialog):
             groups = mfg.item_detail(s, it)["stone_groups"]
             detail = " · ".join(f"{g} {w:.2f}ct" for g, (w, _a) in groups.items() if w)
             sku = s.get(ProductSku, it.product_sku_id) if it.product_sku_id else None
+            metal_id = it.metal_id or (job.metal_id if job is not None
+                                       and hasattr(job, "metal_id") else None)
+            metal = s.get(Metal, metal_id) if metal_id else None
             self.items.append({
                 "id": it.id, "stock_no": it.stock_no,
                 "sku": sku.sku_code if sku else "",
                 "c_ref": it.c_ref or (job.c_ref if job else ""), "pcs": it.pcs,
                 "gross": it.gross_wt, "net": it.net_wt,
                 "price": f"{Decimal(str(it.price)):,.2f}", "tag": it.tag_text,
-                "detail": detail,
+                "detail": detail, "amount": it.price,
+                "job_no": str(job.job_no) if job is not None and getattr(job, "job_no", None)
+                else "",
+                "metal": metal.name if metal is not None else "", "size": it.size or "",
+                "huid": it.huid or "",
+                "groups": {g: w for g, (w, _a) in groups.items()},
             })
 
     def _txt_import(self) -> None:
@@ -391,7 +431,7 @@ class TagListDialog(QDialog):
         return added
 
     def _to_printer(self) -> None:
-        """Select Printer: print the ticked tags (or all) on a chosen printer."""
+        """Print List: the ticked tags (or all) as a list on a page printer."""
         from PySide6.QtGui import QTextDocument
         from PySide6.QtPrintSupport import QPrintDialog, QPrinter
         rows = self._picked(True) or self._picked(False)
@@ -430,7 +470,8 @@ class TagListDialog(QDialog):
 
     def _fill(self) -> None:
         self.grid.setRowCount(0)
-        for n, it in enumerate(self._rows(), start=1):
+        self._row_items = self._rows()
+        for n, it in enumerate(self._row_items, start=1):
             r = self.grid.rowCount()
             self.grid.insertRow(r)
             chk = QTableWidgetItem("")
@@ -455,11 +496,67 @@ class TagListDialog(QDialog):
                 if not selected or self.grid.item(r, 0).checkState() == Qt.CheckState.Checked]
 
     def _print(self, selected: bool) -> None:
+        """Print All / Print Selected: the tags on the Zebra (Tools > Option >
+        Tag: print as) - or the list on a page."""
         rows = self._picked(selected)
         if not rows:
             _info(self, "Print", "Tick the tags to print first." if selected
                   else "The tag list is empty.")
             return
+        from diagold.services import settings as _settings
+        from diagold.services import tag_print as TP
+        if (_settings.opt(TP.MODE) or "zpl") != "zpl":
+            self._print_list(rows)
+            return
+        printer = self.printer.currentText().strip()
+        if not printer:
+            _info(self, "Tag Print", "Select the tag printer first.")
+            return
+        data = self._zpl(rows)
+        if not TP.can_send():
+            from diagold.services import documents
+            path = TP.save(data, documents.PRINT_DIR)
+            _info(self, "Tag Print", f"Printing to the Zebra works on the Windows PCs.\n"
+                                     f"The tags were saved as ZPL: {path}")
+            return
+        try:
+            TP.send_raw(printer, data)
+        except OSError as exc:
+            _warn(self, "Tag Print", str(exc))
+            return
+        self._remember_printer(printer)
+        self._mark_printed(rows)
+        _info(self, "Tag Print", f"{len(rows)} tag(s) sent to {printer}.")
+
+    def _tag(self, r: int):
+        from diagold.services import tag_print as TP
+        it = self._row_items[r]
+        return TP.Tag(stock_no=it["stock_no"], sku=it["sku"], job_no=it.get("job_no", ""),
+                      c_ref=it["c_ref"] if self.o_cref.isChecked() else "",
+                      pcs=1 if self.o_pcs.isChecked() else it["pcs"], gross=it["gross"],
+                      net=it["net"], price=it.get("amount") or 0, tag=it["tag"] or "",
+                      metal=it.get("metal", ""), size=it.get("size", ""),
+                      huid=it.get("huid", ""), groups=it.get("groups", {}))
+
+    def _zpl(self, rows: list[int]) -> str:
+        from diagold.services import settings as _settings
+        from diagold.services import tag_print as TP
+        return TP.render_all([self._tag(r) for r in rows], _settings.opt(TP.TEMPLATE),
+                             price=self.o_price.isChecked(),
+                             detail=self.o_detail.isChecked(), copies=self.copies.value())
+
+    def _save_zpl(self) -> None:
+        """Save ZPL: the ticked tags (or all) as a .zpl file - to check the
+        layout, or to send to the printer by hand."""
+        rows = self._picked(True) or self._picked(False)
+        if not rows:
+            _info(self, "Save ZPL", "The tag list is empty.")
+            return
+        from diagold.services import documents
+        from diagold.services import tag_print as TP
+        _info(self, "Save ZPL", f"Saved {TP.save(self._zpl(rows), documents.PRINT_DIR)}")
+
+    def _print_list(self, rows: list[int]) -> None:
         cols = self._cols()
         t = _table([self.grid.horizontalHeaderItem(c).text() for c in cols])
         for r in rows:

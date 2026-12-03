@@ -265,6 +265,14 @@ SETTINGS_TREE: tuple[Setting, ...] = (
     Setting("Others", "opt.digicat_id", "DIGICAT id", "text", "1202", "DIGICAT membership ID"),
     Setting("Others", "opt.printer_name", "Printer Name", "text", "\\\\rohit\\ZD4212",
             "Printer for barcode / RFID tags (e.g. \\\\rohit\\ZD4212) - Tag Print picks it"),
+    Setting("Others", "tag.mode", "Tag: print as", "choice", "zpl",
+            "Zebra label = each tag sent to the label printer in ZPL (as the old software); "
+            "List = the tag list printed as a page on any printer",
+            (("zpl", "Zebra label (ZPL)"), ("page", "List on a page"))),
+    Setting("Others", "tag.zpl_template", "Tag: ZPL layout", "text", "",
+            "The tag in ZPL with {stock_no} {sku} {job_no} {c_ref} {pcs} {gross} {net} {dia} "
+            "{polki} {cs} {stones} {price} {price_line} {metal} {size} {huid} {copies} "
+            "filled in. Blank = the standard Dia Gold tag"),
 )
 
 
