@@ -177,6 +177,7 @@ MENU: list[MenuGroup] = [
         ("advance_options", "Advance Options"),
         ("audit_log", "Audit Log"),
         ("negative_alerts", "Negative Stock Alerts"),
+        ("login_requests", "Login Requests"),
         ("whatsapp_log", "WhatsApp Log"),
         ("o2d_sheet", "O2D Google Sheet"),
         ("software_update", "Software Update"),

@@ -721,6 +721,73 @@ class BackupWidget(_Screen):
             _info(self, "Backup", f"Copied to {A.copy_backup(self._rows[r]['path'], folder)}")
 
 
+class LoginRequestsWidget(_Screen):
+    """Tools > Login Requests (1 Dec video): logins asked for from the login
+    screen, waiting for an administrator to accept - with the role (the work
+    they get) - or reject."""
+
+    def __init__(self, user=None, parent=None):
+        super().__init__("Login Requests", with_picker=False, parent=parent)
+        self.header.hide()
+        self.user = user
+        self.button("Accept", lambda: self._decide(True), primary=True)
+        self.button("Reject", lambda: self._decide(False))
+        self.button("Refresh", self.refresh)
+        self.button("Exit", self.close_requested.emit, secondary=True)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Role on accept (the work they get)"))
+        self.role = QComboBox()
+        row.addWidget(self.role, 1)
+        self.outer.addLayout(row)
+        self.grid = _table(["Name", "User ID", "Mobile", "Their work", "Asked on"])
+        self.outer.addWidget(self.grid, 1)
+        note = QLabel("Accept makes the login active with the role chosen; finer rights per "
+                      "screen are set in Manage Users & Rights. Only an administrator can "
+                      "accept or reject.")
+        note.setWordWrap(True)
+        note.setObjectName("Muted")
+        self.outer.addWidget(note)
+        self.refresh()
+
+    def refresh(self) -> None:
+        from diagold.db.models import Role
+        from diagold.services import auth
+        with SessionLocal() as s:
+            self._rows = [(u.id, u.full_name, u.username, u.mobile_number, u.request_note,
+                           u.requested_at.strftime("%d-%m-%Y %H:%M") if u.requested_at else "")
+                          for u in auth.pending_requests(s)]
+            roles = [(r.id, r.name) for r in s.scalars(select(Role).order_by(Role.name))]
+        self.role.clear()
+        self.role.addItem("(no role yet)", None)
+        for rid, name in roles:
+            self.role.addItem(name, rid)
+        self.grid.setRowCount(len(self._rows))
+        for i, r in enumerate(self._rows):
+            for c, v in enumerate(r[1:]):
+                self.grid.setItem(i, c, QTableWidgetItem(str(v or "")))
+
+    def _decide(self, accept: bool) -> None:
+        from diagold.services import auth
+        if not getattr(self.user, "is_superuser", False):
+            _warn(self, "Login Requests", "Only an administrator can accept or reject.")
+            return
+        r = self.grid.currentRow()
+        if r < 0 or r >= len(self._rows):
+            _warn(self, "Login Requests", "Pick a request first.")
+            return
+        uid, name = self._rows[r][0], self._rows[r][1]
+        with SessionLocal() as s:
+            try:
+                auth.decide_request(s, uid, accept, self.role.currentData() if accept else None,
+                                    getattr(self.user, "full_name", "") or
+                                    getattr(self.user, "username", ""))
+            except auth.AuthError as exc:
+                _warn(self, "Login Requests", str(exc))
+                return
+        self.refresh()
+        _info(self, "Login Requests", f"{name}: {'accepted' if accept else 'rejected'}.")
+
+
 def negative_alerts_spec() -> ReportSpec:
     return ReportSpec(
         key="negative_alerts", title="Negative Stock Alerts",

@@ -23,7 +23,7 @@ class LoginDialog(QDialog):
         super().__init__(parent)
         self.current_user: CurrentUser | None = None
         self.setWindowTitle(f"{APP_NAME} — Login")
-        self.setFixedSize(400, 468)
+        self.setFixedSize(400, 500)
         self.setStyleSheet(f"QDialog {{ background: {INK}; }}")
 
         outer = QVBoxLayout(self)
@@ -73,6 +73,13 @@ class LoginDialog(QDialog):
         cv.addWidget(self.btn)
         outer.addWidget(card)
 
+        req = QPushButton("New user? Request a Login")
+        req.setFlat(True)
+        req.setCursor(Qt.CursorShape.PointingHandCursor)
+        req.setStyleSheet(f"color: {GOLD}; border: none; padding-top: 10px; font-size: 12px;")
+        req.clicked.connect(lambda: RequestLoginDialog(self).exec())
+        outer.addWidget(req)
+
         hint = QLabel("First run — <b style='color:#fff'>admin</b> / <b style='color:#fff'>admin</b>")
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         hint.setStyleSheet("color: #8A8F9C; font-size: 11px; padding-top: 12px;")
@@ -101,4 +108,55 @@ class LoginDialog(QDialog):
                 self.password.clear()
                 self.password.setFocus()
                 return
+        self.accept()
+
+
+class RequestLoginDialog(QDialog):
+    """A new user asks for a login (1 Dec video): it waits until an
+    administrator accepts it in Tools > Login Requests and gives it its work."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        from PySide6.QtWidgets import QFormLayout
+        self.setWindowTitle("Request a Login")
+        self.resize(400, 300)
+        lay = QVBoxLayout(self)
+        form = QFormLayout()
+        self.name = QLineEdit()
+        self.uid = QLineEdit()
+        self.mobile = QLineEdit()
+        self.pw = QLineEdit()
+        self.pw.setEchoMode(QLineEdit.EchoMode.Password)
+        self.pw2 = QLineEdit()
+        self.pw2.setEchoMode(QLineEdit.EchoMode.Password)
+        self.note = QLineEdit()
+        self.note.setPlaceholderText("e.g. Stone Issue, Polish receive")
+        for label, w in (("Your name", self.name), ("User ID you want", self.uid),
+                         ("Mobile", self.mobile), ("Password", self.pw),
+                         ("Password again", self.pw2), ("Your work", self.note)):
+            form.addRow(label, w)
+        lay.addLayout(form)
+        info = QLabel("The request goes to the administrator. You can log in once they accept "
+                      "it and give you your work.")
+        info.setWordWrap(True)
+        lay.addWidget(info)
+        send = QPushButton("Send Request")
+        send.setObjectName("Primary")
+        send.clicked.connect(self._send)
+        lay.addWidget(send)
+
+    def _send(self) -> None:
+        from diagold.services.auth import request_login
+        if self.pw.text() != self.pw2.text():
+            QMessageBox.warning(self, "Request a Login", "The two passwords are not the same.")
+            return
+        with SessionLocal() as session:
+            try:
+                request_login(session, self.uid.text(), self.name.text(), self.pw.text(),
+                              self.mobile.text(), self.note.text())
+            except AuthError as exc:
+                QMessageBox.warning(self, "Request a Login", str(exc))
+                return
+        QMessageBox.information(self, "Request a Login",
+                                "Request sent. You can log in once the administrator accepts it.")
         self.accept()

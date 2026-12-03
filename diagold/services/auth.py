@@ -57,6 +57,12 @@ class AuthError(Exception):
 
 def authenticate(session: Session, username: str, password: str) -> CurrentUser:
     user = session.scalar(select(User).where(User.username == username))
+    if user is not None and user.check_password(password):
+        if user.approval_status == "pending":
+            raise AuthError("Your login request is waiting for an administrator to accept "
+                            "it. Ask them to open Tools ▸ Login Requests.")
+        if user.approval_status == "rejected":
+            raise AuthError("Your login request was not accepted. Speak to the administrator.")
     if user is None or not user.is_active or not user.check_password(password):
         raise AuthError("Invalid username or password.")
 
@@ -71,6 +77,46 @@ def authenticate(session: Session, username: str, password: str) -> CurrentUser:
         role_name=user.role.name if user.role else None,
         rights=load_rights(session, user),
     )
+
+
+def request_login(session: Session, username: str, full_name: str, password: str,
+                  mobile: str = "", note: str = "") -> User:
+    """A login asked for from the login screen: made inactive, waiting for an
+    administrator (Tools ▸ Login Requests)."""
+    username, full_name = (username or "").strip(), (full_name or "").strip()
+    if not username or not full_name:
+        raise AuthError("Enter your name and the User ID you want.")
+    if len(password or "") < 4:
+        raise AuthError("The password must be at least 4 characters.")
+    if session.scalar(select(User).where(User.username == username)) is not None:
+        raise AuthError("That User ID is taken - choose another.")
+    user = User(username=username, full_name=full_name, mobile_number=(mobile or "").strip(),
+                is_active=False, is_superuser=False, approval_status="pending",
+                request_note=(note or "").strip()[:200], requested_at=datetime.now())
+    user.set_password(password)
+    session.add(user)
+    session.commit()
+    return user
+
+
+def pending_requests(session: Session) -> list[User]:
+    return list(session.scalars(select(User).where(User.approval_status == "pending")
+                                .order_by(User.requested_at)))
+
+
+def decide_request(session: Session, user_id: int, accept: bool, role_id: int | None,
+                   by: str) -> User:
+    """Accept (active, with the role chosen) or reject a login request."""
+    user = session.get(User, user_id)
+    if user is None or user.approval_status != "pending":
+        raise AuthError("That request is no longer waiting.")
+    if accept:
+        user.approval_status, user.is_active, user.role_id = "approved", True, role_id
+    else:
+        user.approval_status, user.is_active = "rejected", False
+    user.approved_by = (by or "")[:80]
+    session.commit()
+    return user
 
 
 def change_password(session: Session, user_id: int, old_pw: str, new_pw: str) -> None:

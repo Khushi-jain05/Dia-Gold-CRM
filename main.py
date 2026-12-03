@@ -100,9 +100,15 @@ def main() -> int:
         if login.current_user.is_superuser:
             from diagold.db.session import SessionLocal
             from diagold.services import admin as _admin
+            from diagold.services import auth as _authsvc
             with SessionLocal() as _s:
                 _n = _admin.unseen_negative_alerts(_s)
+                _req = len(_authsvc.pending_requests(_s))
                 _s.commit()
+            if _req:
+                QMessageBox.information(window, "Login requests",
+                                        f"{_req} new login request(s) waiting.\n\n"
+                                        "Tools ▸ Login Requests to accept or reject.")
             if _n:
                 QMessageBox.warning(window, "Negative stock",
                                     f"Stock was taken below zero {_n} time(s) since you last "

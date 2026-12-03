@@ -76,6 +76,13 @@ class User(Base, PKMixin, TimestampMixin):
     password_hash: Mapped[str] = mapped_column(String(255))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_superuser: Mapped[bool] = mapped_column(Boolean, default=False)
+    # A login asked for from the login screen waits for an administrator
+    # (1 Dec video: the request goes to Mahendra Ji / Vishal Sir; only when
+    # they accept is the account made and given its work).
+    approval_status: Mapped[str] = mapped_column(String(12), default="approved")
+    request_note: Mapped[str] = mapped_column(String(200), default="")
+    requested_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    approved_by: Mapped[str] = mapped_column(String(80), default="")
     last_login: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     mobile_number: Mapped[str] = mapped_column(String(32), default="")  # used for SMS
