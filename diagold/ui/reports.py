@@ -2194,11 +2194,14 @@ def build_specs() -> dict[str, ReportSpec]:
                             pcs("pcs", "CL.PCS")]),
             query=lambda s, a, b, **_k: SR.raw_material_flow(s, a, b),
             group_by="head", filter_column="type", negative_key="_negative", show_total=False,
+            on_activate=lambda w, r: _flow_where_now(w, r),
             note="Purchase - Uses = Balance, location wise (client's list, 1 Dec). Metal in "
                  "grams per metal, stones in carats per head (DIAMOND / POLKI / COLOR STONE). "
                  "CLOSING = OPENING + OP.ENTRY + PURCHASE - ISSUED + RECEIVED - LOSS - SALE "
                  "+ TRANSFER + OTHER. USES = ISSUED - RECEIVED + LOSS + SALE. Subtotals per "
-                 "location and type only - grams and carats are never added together."),
+                 "location and type only - grams and carats are never added together. Enter on "
+                 "a line: where it is now - in stock, in job cards, with karigars, in ready "
+                 "pieces - and Enter again for the job cards."),
         "polki_avg_weight": ReportSpec(
             key="polki_avg_weight", title="Polki Avg Weight Chart",
             columns=static([Col("group", "GROUP"), Col("stone", "STONE"), Col("size", "SIZE"),
@@ -2328,6 +2331,40 @@ SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
 from diagold.ui.mis_list import mis_keys as _mis_keys  # noqa: E402
 from diagold.ui import photo_cache  # noqa: E402
 SECTIONS = SECTIONS + (("M.I.S. Reports", _mis_keys()),)
+
+
+def _flow_where_now(widget, row) -> None:
+    """Raw Material Flow drill (1 Dec video: "1000 ct purchased - 200 ct in the
+    working process, so much in the location, and in which job card"): where
+    the location's stone / metal is now, as on the To date - in stock (INV),
+    in job cards (JC), with karigars (WIP), in ready pieces (RDY), lost (LOS);
+    Enter on a line lists its jobs."""
+    from diagold.ui.production import show_in_dialog
+    d1 = widget.d_to.date().toPython() if hasattr(widget, "d_to") else date.today()
+    with SessionLocal() as s:
+        if row.get("type") == "STONE":
+            rows = [r for r in SR.stone_summary(s, d1, groups_only=True)
+                    if r.get("location") == row.get("location")
+                    and (r.get("group") or "").upper() == (row.get("material") or "").upper()]
+            cols = [Col("where", "WHERE"), Col("pcs", "PCS", "measure", 0, total=True),
+                    Col("weight", "WEIGHT (ct)", "measure", 3, total=True),
+                    Col("value", "VALUE", "measure", 2, total=True)]
+            act = _stone_summary_jobs
+        else:
+            rows = [r for r in SR.metal_summary(s, d1)
+                    if r.get("location") == row.get("location")
+                    and (r.get("metal") or "") == (row.get("material") or "")]
+            cols = [Col("where", "WHERE"), Col("net_wt", "NETWT (g)", "measure", 3, total=True),
+                    Col("fine", "FINE", "measure", 3, total=True)]
+            act = None
+    title = f"{row.get('location')} · {row.get('material')} - where it is now"
+    spec = ReportSpec(
+        key="flow_where_now", title=title, columns=static(cols),
+        query=lambda _s, _a, _b, **_k: rows, date_mode="none", on_activate=act,
+        note="INV in stock at the location · JC in job cards not yet with a karigar · WIP with "
+             "karigars · RDY in ready pieces · LOS broken / lost. Enter on JC / WIP / RDY lists "
+             "the jobs. Esc goes back.")
+    show_in_dialog(widget, ReportWidget(spec, widget.user), title, (800, 420))
 
 
 def _stone_summary_jobs(widget, row) -> None:
