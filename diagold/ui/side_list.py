@@ -48,7 +48,7 @@ def ranked(combo: QComboBox, typed: str) -> list[int]:
     whole name or one part - "SHRIKANT - SHRIKANT") first, then those
     containing it; all of them when nothing is typed."""
     want = typed.replace("— none —", "").strip().casefold()
-    first, then = [], []
+    exact, first, then = [], [], []
     for i in range(combo.count()):
         text = combo.itemText(i)
         if text.strip() in _BLANKS:
@@ -58,11 +58,13 @@ def ranked(combo: QComboBox, typed: str) -> list[int]:
             first.append(i)
             continue
         parts = [low] + [p.strip() for sep in _SEPARATORS for p in low.split(sep)]
-        if any(p.startswith(want) for p in parts):
+        if low.strip() == want:
+            exact.append(i)                 # the whole name typed: it comes first
+        elif any(p.startswith(want) for p in parts):
             first.append(i)
         elif want in low:
             then.append(i)
-    return first + then
+    return exact + first + then
 
 
 def field_label(combo: QComboBox, labels: dict | None = None) -> str:
@@ -97,6 +99,21 @@ def field_label(combo: QComboBox, labels: dict | None = None) -> str:
 
 
 _NAV = "_arrow_picked"      # the list's highlight was moved with the arrow keys
+_AUTO = "_auto_picked"      # typing highlighted the first match (4 Dec video)
+
+
+def _highlight_first(lst: QListWidget, typed: str) -> None:
+    """As the old software (4 Dec video): typing a few letters highlights the
+    first name that matches - "AGAR" Agarwal, "PO" POLKI, "KIL" KILWAS (.80) -
+    so Enter takes it without typing the whole name, and Up / Down go on from
+    there."""
+    lst.setProperty(_AUTO, False)
+    if typed.replace("— none —", "").strip() and lst.count():
+        lst.setCurrentRow(0)
+        lst.scrollToItem(lst.item(0))
+        lst.setProperty(_AUTO, True)
+    else:
+        lst.setCurrentRow(-1)
 
 
 def _move(lst: QListWidget, step: int) -> bool:
@@ -106,7 +123,7 @@ def _move(lst: QListWidget, step: int) -> bool:
     n = lst.count()
     if n == 0:
         return False
-    row = lst.currentRow() if lst.property(_NAV) else -1
+    row = lst.currentRow() if (lst.property(_NAV) or lst.property(_AUTO)) else -1
     row = min(max(row + step, 0), n - 1)
     lst.setCurrentRow(row)
     lst.scrollToItem(lst.item(row))
@@ -115,9 +132,10 @@ def _move(lst: QListWidget, step: int) -> bool:
 
 
 def _take(lst: QListWidget, combo: QComboBox, pick) -> bool:
-    if lst.property(_NAV) and lst.currentItem() is not None:
+    if (lst.property(_NAV) or lst.property(_AUTO)) and lst.currentItem() is not None:
         item = lst.currentItem()
         lst.setProperty(_NAV, False)
+        lst.setProperty(_AUTO, False)
         pick(item)
         return True
     typed = combo.currentText().strip().casefold()
@@ -196,6 +214,7 @@ class SideList(QWidget):
             it = QListWidgetItem(combo.itemText(i))
             it.setData(Qt.ItemDataRole.UserRole, i)
             self.list.addItem(it)
+        _highlight_first(self.list, typed)
 
     def _pick(self, item: QListWidgetItem) -> None:
         combo = self.combo
@@ -318,6 +337,7 @@ class FloatingList(QFrame):
                 it = QListWidgetItem(combo.itemText(i))
                 it.setData(Qt.ItemDataRole.UserRole, i)
                 self.list.addItem(it)
+            _highlight_first(self.list, typed)
         except RuntimeError:                 # the box is gone
             self.combo = None
             self.hide()

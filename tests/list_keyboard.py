@@ -59,7 +59,9 @@ spin()
 fl = side_list.floating_for(d, make=False)
 check("list shows beside the box", fl is not None and fl.isVisible(), True)
 check("three polki listed", fl.list.count() if fl else 0, 3)
-QTest.keyClick(le, Qt.Key.Key_Down)
+# 4 Dec video: typing already highlights the first match ...
+check("typing highlights the first match", fl.list.currentRow(), 0)
+# ... and Down goes on from it.
 QTest.keyClick(le, Qt.Key.Key_Down)
 spin()
 check("highlight on the 2nd name", fl.list.currentItem().text(), fl.list.item(1).text())
@@ -87,6 +89,12 @@ QTest.keyClick(le, Qt.Key.Key_Up)
 spin()
 check("Up stops at the top", fl.list.currentRow(), 0)
 check("arrows never change the box by themselves", box.currentText().lower(), "e")
+
+# A whole name typed comes first even when shorter names start the same way.
+le.clear()
+QTest.keyClicks(le, picked)
+spin()
+check("exact name first", fl.list.item(0).text(), picked)
 
 print(f"\nPASSED {passes}  FAILED {len(fails)}: {', '.join(fails) or 'none'}", flush=True)
 # The box holds "e" (no entry): closing the window would ask about it - leave
