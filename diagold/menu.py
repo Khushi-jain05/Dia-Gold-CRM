@@ -182,6 +182,7 @@ MENU: list[MenuGroup] = [
         ("o2d_sheet", "O2D Google Sheet"),
         ("software_update", "Software Update"),
         ("change_password", "Change Password"),
+        ("shortcut_keys", "Shortcut Keys"),
     ]),
     _g("reports", "Reports", [
         ("all_reports", "All Reports"),

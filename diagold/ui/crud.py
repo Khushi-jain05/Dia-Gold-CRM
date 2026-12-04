@@ -1774,6 +1774,9 @@ class CrudWidget(QWidget):
         self.btn_delete.setObjectName("Danger")
         self.btn_copy = QPushButton("Make A Copy")
         self.btn_refresh = QPushButton("Refresh")
+        from diagold.ui.shortcuts import bind
+        for _b in (self.btn_new, self.btn_edit, self.btn_delete):
+            bind(_b)
         buttons = [self.btn_new, self.btn_edit]
         if spec.copyable:
             buttons.append(self.btn_copy)

@@ -70,6 +70,9 @@ class MainWindow(QMainWindow):
                   activated=lambda: self._open_by_key("manufacturing.item_search"))
         # "More… (F12)" on the legacy Reports menu: every report in one list.
         QShortcut(QKeySequence("F12"), self, activated=self._more_reports)
+        # Tally-like keys for the daily screens, Ctrl+K lists them (4 Dec).
+        from diagold.ui.shortcuts import install_global
+        install_global(self, self._open_by_key)
 
         self._open_dashboard()
         self._prompt_metal_prices()
@@ -362,10 +365,14 @@ class MainWindow(QMainWindow):
     NESTED = {"production_planning.inv_return": "Stone"}
 
     # Menu items that act on the window rather than open a screen.
-    ACTIONS = {"tools.change_password", "tools.read_barcode", "window.close_all"}
+    ACTIONS = {"tools.change_password", "tools.read_barcode", "window.close_all",
+               "tools.shortcut_keys"}
 
     def _action(self, menu_key: str) -> None:
-        if menu_key == "tools.change_password":
+        if menu_key == "tools.shortcut_keys":
+            from diagold.ui.shortcuts import ShortcutKeysDialog
+            ShortcutKeysDialog(self).exec()
+        elif menu_key == "tools.change_password":
             self._change_password()
         elif menu_key == "tools.read_barcode":
             # The dashboard's BARCODE READ, as a prompt.

@@ -705,6 +705,8 @@ class _Screen(QWidget):
         if primary:
             b.setObjectName("Primary")
         b.clicked.connect(slot)
+        from diagold.ui.shortcuts import bind
+        bind(b)                       # Alt+A Add, Ctrl+S Save ... (4 Dec)
         if self._one_row:
             # the main actions first, then the rest, all on the Job No line
             if secondary:
