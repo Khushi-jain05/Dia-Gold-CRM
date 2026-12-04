@@ -14,3 +14,8 @@ server.ini
 # Google service-account keys (O2D sheet) - never in git
 google_key*.json
 diagold-o2d-*.json
+
+# Client database backups - never committed
+*.bak
+*.Bak
+*.BAK
