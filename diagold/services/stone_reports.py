@@ -422,9 +422,10 @@ def _size_key(size: str) -> tuple:
 
 def stone_avg_weight_chart(session: Session, date_from: date, date_to: date,
                            all_groups: bool = False) -> list[dict[str, Any]]:
-    """Per stone size: the chart's Wt/Pcs (Stone SKU master) beside the average
-    weight per piece actually purchased and actually issued in the period, and
-    how far the issued average is from the chart. POLKI only unless all_groups."""
+    """Per stone size: the standard weight per piece (the Stone SKU's Wt/Pcs,
+    else Dia Gold's polki chart - services/polki_chart.py) beside the average
+    weight per piece actually purchased and issued in the period, and how far
+    each is from it. POLKI only unless all_groups."""
     from diagold.services.production import stone_group_label
     cache: dict = {}
     acc: dict[int, dict[str, Decimal]] = {}
@@ -441,30 +442,41 @@ def stone_avg_weight_chart(session: Session, date_from: date, date_to: date,
                                                          "issued_pcs", "issued_wt")})
         a[f"{side}_pcs"] += abs(Decimal(m.pcs or 0))
         a[f"{side}_wt"] += abs(_dec(m.weight))
+    from diagold.services import polki_chart as PC
+    std_chart = PC.chart(session)
     rows = []
     for sku in session.scalars(select(StoneSku).where(StoneSku.is_active == True)):  # noqa: E712
         group = stone_group_label(session, sku.id, cache=cache)
         if not all_groups and group != "POLKI":
             continue
         a = acc.get(sku.id, {})
-        chart = _dec(sku.wt_per_pcs)
         size = sku.size or (sku.sku_code.rsplit(" ", 1)[-1] if " " in sku.sku_code else "")
+        # The SKU's own Wt/Pcs when filled in, else Dia Gold's polki chart.
+        own = _dec(sku.wt_per_pcs)
+        std = PC.Standard(size, own, own, -1) if own else (
+            PC.standard_for(std_chart, size, sku.sku_code, sku.stone or "")
+            if group == "POLKI" else None)
         bp, bw = a.get("bought_pcs", ZERO), a.get("bought_wt", ZERO)
         ip, iw = a.get("issued_pcs", ZERO), a.get("issued_wt", ZERO)
-        if not chart and not bp and not ip:
+        if std is None and not bp and not ip:
             continue
         q4 = Decimal("0.0001")
         b_avg = (bw / bp).quantize(q4) if bp else None
         i_avg = (iw / ip).quantize(q4) if ip else None
-        diff = ((i_avg - chart) / chart * 100).quantize(Decimal("0.01")) \
-            if (i_avg is not None and chart) else None
+        b_diff = std.diff_pct(b_avg) if std else None
+        i_diff = std.diff_pct(i_avg) if std else None
+        far = any(d is not None and abs(d) > 10 for d in (b_diff, i_diff))
         rows.append({
             "group": group, "stone": sku.stone or (sku.sku_code.rsplit(" ", 1)[0]),
-            "size": size, "sku": sku.sku_code, "chart": chart or None,
-            "bought_pcs": int(bp), "bought_wt": bw, "bought_avg": b_avg,
-            "issued_pcs": int(ip), "issued_wt": iw, "issued_avg": i_avg, "diff_pct": diff,
-            "_negative": diff is not None and abs(diff) > 10,
-            "_order": (group, sku.stone or "", _size_key(size)),
+            "size": size, "sku": sku.sku_code, "chart": std.text if std else "",
+            "chart_from": ("SKU" if own else "CHART") if std else "",
+            "bought_pcs": int(bp), "bought_wt": bw, "bought_avg": b_avg, "bought_diff": b_diff,
+            "issued_pcs": int(ip), "issued_wt": iw, "issued_avg": i_avg, "diff_pct": i_diff,
+            "_negative": far,
+            # The chart's own order (6-8 ... 50-55, KILWAS), then the rest.
+            "_order": (group, 0 if std is not None and std.order >= 0 else 1,
+                       std.order if std is not None and std.order >= 0 else 0,
+                       sku.stone or "", _size_key(size)),
         })
     rows.sort(key=lambda r: r["_order"])
     return rows

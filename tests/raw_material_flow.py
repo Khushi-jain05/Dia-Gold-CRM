@@ -84,10 +84,35 @@ with SessionLocal() as s:
     r = next(r for r in rows if r["sku"] == "POLKI 12-14")
     check("purchase average = wt / pcs", r["bought_avg"], (r["bought_wt"] / r["bought_pcs"]).quantize(Decimal("0.0001")))
     check("issued 20 pcs 1.6 ct -> 0.08", (r["issued_pcs"], r["issued_avg"]), (20, Decimal("0.0800")))
+    # Dia Gold's chart (POLKI WEIGHT.xlsx): 12-14 = 0.07 when the SKU has no Wt/Pcs.
+    check("chart from their sheet", (r["chart"], r["chart_from"]), ("0.07", "CHART"))
+    check("issued 0.08 vs chart 0.07", (r["diff_pct"], r["_negative"]), (Decimal("14.29"), True))
+    from diagold.services import polki_chart as PC
+    c = PC.parse(PC.DEFAULT_TEXT)
+    check("30 sizes in their chart", len(c), 30)
+    check("KILWAS forms meet", [PC.standard_for(c, n).text for n in
+                                ("POLKI KILWAS (1.00)", "KILWAS (.80)", "KILWAS (1.50)+")],
+          ["1.00", "0.80", "1.50+"])
+    check("LB / odd sizes have none", [PC.standard_for(c, n) for n in ("LB (1)", "+55", "K1")],
+          [None, None, None])
+    r45 = c[PC.key("45-50")]
+    check("range: inside 0, outside from the edge",
+          (r45.diff_pct(Decimal("0.47")), r45.diff_pct(Decimal("0.50")),
+           r45.diff_pct(Decimal("0.40"))), (Decimal("0.00"), Decimal("2.04"), Decimal("-11.11")))
+    check("open 1.50+", c[PC.key("KILWAS (1.50)+")].diff_pct(Decimal("2")), Decimal("0.00"))
+    check("chart order", [x["size"] for x in rows if x["chart_from"] == "CHART"][:2]
+          == sorted([x["size"] for x in rows if x["chart_from"] == "CHART"],
+                    key=lambda z: c[PC.key(z)].order)[:2], True)
+    try:
+        PC.parse("10-12=abc")
+        check("bad setting refused", False, True)
+    except ValueError:
+        check("bad setting refused", True, True)
     s.get(StoneSku, s.scalar(select(StoneSku.id).where(StoneSku.sku_code == "POLKI 12-14"))).wt_per_pcs = Decimal("0.0700")
     s.flush()
     r = next(r for r in SR.stone_avg_weight_chart(s, d0, d1) if r["sku"] == "POLKI 12-14")
     check("issued vs chart %", (r["diff_pct"], r["_negative"]), (Decimal("14.29"), True))
+    check("SKU Wt/Pcs wins", r["chart_from"], "SKU")
     check("size from the code when blank", next(x["size"] for x in rows if x["sku"] == "POLKI 3"), "3")
     check("all stones wider", len(SR.stone_avg_weight_chart(s, d0, d1, True)) > len(rows), True)
     s.rollback()

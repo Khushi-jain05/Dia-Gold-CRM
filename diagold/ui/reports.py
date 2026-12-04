@@ -2205,9 +2205,10 @@ def build_specs() -> dict[str, ReportSpec]:
         "polki_avg_weight": ReportSpec(
             key="polki_avg_weight", title="Polki Avg Weight Chart",
             columns=static([Col("group", "GROUP"), Col("stone", "STONE"), Col("size", "SIZE"),
-                            Col("chart", "CHART WT/PCS", "measure", 4),
+                            Col("chart", "CHART WT/PCS"), Col("chart_from", "FROM"),
                             pcs("bought_pcs", "PUR PCS"), wt("bought_wt", "PUR WT"),
                             Col("bought_avg", "PUR AVG", "measure", 4),
+                            Col("bought_diff", "PUR vs CHART %", "measure", 2),
                             pcs("issued_pcs", "ISS PCS"), wt("issued_wt", "ISS WT"),
                             Col("issued_avg", "ISS AVG", "measure", 4),
                             Col("diff_pct", "ISS vs CHART %", "measure", 2)]),
@@ -2216,10 +2217,12 @@ def build_specs() -> dict[str, ReportSpec]:
             options={"all_groups": ("All stones (not only Polki)", False)},
             group_by="stone", keep_group_order=True, negative_key="_negative",
             show_total=False,
-            note="Each Polki size: CHART WT/PCS is the Wt/Pcs on the Stone SKU master; PUR AVG "
-                 "and ISS AVG are the weight per piece actually purchased / issued in the "
-                 "period (ct). Red: issued average more than 10% off the chart - the chart may "
-                 "need correcting on the Stone SKU master. Tick All stones for every group."),
+            note="Each Polki chalni size: CHART WT/PCS is Dia Gold's polki weight chart (their "
+                 "POLKI WEIGHT sheet; Tools > Option > Stone: Polki weight chart), or the Wt/Pcs "
+                 "on the Stone SKU master when that is filled (FROM = SKU). PUR AVG and ISS AVG "
+                 "are the weight per piece actually purchased / issued in the period (ct); a "
+                 "range counts as 0% anywhere inside it. Red: purchase or issue more than 10% "
+                 "off the chart. Tick All stones for every group."),
         "stone_summary": ReportSpec(
             key="stone_summary", title="Stone Summary",
             columns=static([Col("location", "LOCATION"), Col("group", "GROUP"),

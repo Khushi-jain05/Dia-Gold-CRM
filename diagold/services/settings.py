@@ -265,6 +265,10 @@ SETTINGS_TREE: tuple[Setting, ...] = (
     Setting("Others", "opt.digicat_id", "DIGICAT id", "text", "1202", "DIGICAT membership ID"),
     Setting("Others", "opt.printer_name", "Printer Name", "text", "\\\\rohit\\ZD4212",
             "Printer for barcode / RFID tags (e.g. \\\\rohit\\ZD4212) - Tag Print picks it"),
+    Setting("Others", "stone.polki_chart", "Stone: Polki weight chart", "text", "",
+            "Standard weight of one polki per chalni size, as size=weight; ... (a range "
+            "0.45-0.49 or 1.50+ allowed) - the Polki Avg Weight Chart compares with it. Blank = "
+            "Dia Gold's POLKI WEIGHT sheet (6-8=0.03 ... KILWAS (1.50)+=1.50+)"),
     Setting("Others", "tag.mode", "Tag: print as", "choice", "zpl",
             "Zebra label = each tag sent to the label printer in ZPL (as the old software); "
             "List = the tag list printed as a page on any printer",
