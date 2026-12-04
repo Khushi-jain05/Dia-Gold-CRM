@@ -119,12 +119,28 @@ def decide_request(session: Session, user_id: int, accept: bool, role_id: int | 
     return user
 
 
+DEFAULT_ADMIN = ("admin", "admin")
+
+
+def default_admin_open(session: Session) -> bool:
+    """True while the first-run login admin / admin still works - only then
+    does the login screen mention it."""
+    user = session.scalar(select(User).where(User.username == DEFAULT_ADMIN[0]))
+    return bool(user is not None and user.is_active and user.check_password(DEFAULT_ADMIN[1]))
+
+
+def is_default_login(username: str, password: str) -> bool:
+    return (username.strip(), password) == DEFAULT_ADMIN
+
+
 def change_password(session: Session, user_id: int, old_pw: str, new_pw: str) -> None:
     user = session.get(User, user_id)
     if user is None or not user.check_password(old_pw):
         raise AuthError("Current password is incorrect.")
     if len(new_pw) < 4:
         raise AuthError("New password must be at least 4 characters.")
+    if new_pw == old_pw or new_pw.lower() == user.username.lower():
+        raise AuthError("Choose a new password - not the old one or the User ID.")
     user.set_password(new_pw)
     session.commit()
 

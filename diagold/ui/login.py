@@ -80,10 +80,20 @@ class LoginDialog(QDialog):
         req.clicked.connect(lambda: RequestLoginDialog(self).exec())
         outer.addWidget(req)
 
-        hint = QLabel("First run — <b style='color:#fff'>admin</b> / <b style='color:#fff'>admin</b>")
-        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        hint.setStyleSheet("color: #8A8F9C; font-size: 11px; padding-top: 12px;")
-        outer.addWidget(hint)
+        # The first-run login is shown only while it still works: once the
+        # admin password is changed, nobody sees it.
+        from diagold.services.auth import default_admin_open
+        try:
+            with SessionLocal() as session:
+                first_run = default_admin_open(session)
+        except Exception:  # noqa: BLE001 - no database yet: the login reports it
+            first_run = False
+        if first_run:
+            hint = QLabel("First run — <b style='color:#fff'>admin</b> / "
+                          "<b style='color:#fff'>admin</b> (you will set a new password)")
+            hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            hint.setStyleSheet("color: #8A8F9C; font-size: 11px; padding-top: 12px;")
+            outer.addWidget(hint)
 
         outer.addStretch(1)
         version = QLabel(f"v{__version__}")
@@ -108,6 +118,60 @@ class LoginDialog(QDialog):
                 self.password.clear()
                 self.password.setFocus()
                 return
+        from diagold.services.auth import is_default_login
+        if is_default_login(uid, pwd):
+            # admin / admin is for the first run only: a new password now.
+            dlg = NewPasswordDialog(self)
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                self.current_user = None
+                self.password.clear()
+                return
+        self.accept()
+
+
+class NewPasswordDialog(QDialog):
+    """The first login with admin / admin: a password of their own before the
+    app opens, so the login printed on the screen stops working."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        from PySide6.QtWidgets import QFormLayout
+        self.setWindowTitle("Set the admin password")
+        self.setStyleSheet("QDialog { background: #FFFFFF; } "
+                           "QLabel { color: #1F2330; background: transparent; }")
+        lay = QVBoxLayout(self)
+        msg = QLabel("admin / admin is only for the first login. Set the administrator's own "
+                     "password now (at least 4 characters) and keep it safe.")
+        msg.setWordWrap(True)
+        lay.addWidget(msg)
+        form = QFormLayout()
+        self.pw = QLineEdit()
+        self.pw.setEchoMode(QLineEdit.EchoMode.Password)
+        self.pw2 = QLineEdit()
+        self.pw2.setEchoMode(QLineEdit.EchoMode.Password)
+        form.addRow("New password", self.pw)
+        form.addRow("Again", self.pw2)
+        lay.addLayout(form)
+        ok = QPushButton("Save Password")
+        ok.setObjectName("Primary")
+        ok.clicked.connect(self._save)
+        lay.addWidget(ok)
+
+    def _save(self) -> None:
+        from diagold.services.auth import DEFAULT_ADMIN, change_password
+        if self.pw.text() != self.pw2.text():
+            QMessageBox.warning(self, "Password", "The two passwords are not the same.")
+            return
+        with SessionLocal() as session:
+            from sqlalchemy import select
+            from diagold.db.models import User
+            user = session.scalar(select(User).where(User.username == DEFAULT_ADMIN[0]))
+            try:
+                change_password(session, user.id, DEFAULT_ADMIN[1], self.pw.text())
+            except AuthError as exc:
+                QMessageBox.warning(self, "Password", str(exc))
+                return
+        QMessageBox.information(self, "Password", "Saved. Use the new password from now on.")
         self.accept()
 
 
