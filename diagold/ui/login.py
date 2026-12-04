@@ -120,6 +120,10 @@ class RequestLoginDialog(QDialog):
         from PySide6.QtWidgets import QFormLayout
         self.setWindowTitle("Request a Login")
         self.resize(400, 300)
+        # Its own colours: the login screen's dark background reaches child
+        # dialogs, which left these labels dark on dark.
+        self.setStyleSheet("QDialog { background: #FFFFFF; } "
+                           "QLabel { color: #1F2330; background: transparent; }")
         lay = QVBoxLayout(self)
         form = QFormLayout()
         self.name = QLineEdit()
