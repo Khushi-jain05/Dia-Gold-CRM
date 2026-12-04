@@ -33,18 +33,28 @@ tag = TP.Tag(stock_no=46465, sku="NS-2495", job_no="30300", pcs=1, gross=Decimal
              net=Decimal("40.144"), price=Decimal("839340.33"),
              groups={"DIAMOND": Decimal("4.87"), "POLKI": Decimal("9.07"),
                      "COLOR STONE": Decimal("209.80")})
+tag.metal = "14KT590"
 z = TP.render(tag)
 check("one label", (z.count("^XA"), z.count("^XZ")), (1, 1))
-check("barcode = stock no", "^BCN,35,N,N,N^FD46465^FS" in z, True)
-check("sku", "^FD NS-2495^FS" in z or "^FDNS-2495^FS" in z, True)
-check("weights", ("GrWt: 84.892 Gms" in z, "NtWt: 40.144 Gms" in z), (True, True))
-check("stones", "DIA:4.87 PK:9.07 CS:209.80" in z, True)
-check("no price unless asked", "Tag:" in z, False)
-check("empty field dropped (c_ref)", "^FO430,30" in z, False)
+check("barcode = stock no", "^BCN,25,N,N,N^FD46465^FS" in z, True)
+check("QR = stock no", "^BQN,2,3^FDQA,46465^FS" in z, True)
+check("sku", "^FDNS-2495^FS" in z, True)
+check("weights as their tag", "^FDGR: 84.892  G: 40.144^FS" in z, True)
+check("metal + PR 0", ("^FD14KT590^FS" in z, "^FDPR 0^FS" in z), (True, True))
+check("stones CS DIA POL in order", [z.index(f"^FD{n}^FS") for n in ("CS", "DIA", "POL")]
+      == sorted(z.index(f"^FD{n}^FS") for n in ("CS", "DIA", "POL")), True)
+check("stone carats", ("^FD209.80^FS" in z, "^FD4.87^FS" in z, "^FD9.07^FS" in z),
+      (True, True, True))
+check("stock no under QR", z.endswith("^FD46465^FS^PQ1^XZ"), True)
 z2 = TP.render(tag, price=True, copies=3)
-check("price", "^FDTag: 839,340^FS" in z2, True)
+check("price as PR", "^FDPR 839340^FS" in z2, True)
 check("copies", "^PQ3^XZ" in z2, True)
-check("no detail", "DIA:" in TP.render(tag, detail=False), False)
+check("no detail", "^FDDIA^FS" in TP.render(tag, detail=False), False)
+only = TP.Tag(stock_no=7, groups={"POLKI": Decimal("2")})
+zo = TP.render(only)
+check("only polki: first stone row", ("^FDPOL^FS" in zo, "^FDCS^FS" in zo), (True, False))
+check("203 dpi smaller", "^BQN,2,2" in TP.render(tag, dpi=203)
+      and "^CF0,13" in TP.render(tag, dpi=203), True)
 check("polki split", (str(tag.stone("dia")), str(tag.stone("polki")), str(tag.stone("cs"))),
       ("4.87", "9.07", "209.80"))
 bad = TP.Tag(stock_no=1, sku="A^B~C", c_ref="X\nY")
@@ -98,7 +108,7 @@ dlg.copies.setValue(2)
 zz = dlg._zpl(list(range(dlg.grid.rowCount())))
 check("dialog zpl count", zz.count("^XA"), len(items))
 check("dialog copies", zz.count("^PQ2"), len(items))
-check("dialog barcode", f"^FD{items[0].stock_no}^FS" in zz, True)
+check("dialog barcode", f"^FDQA,{items[0].stock_no}^FS" in zz, True)
 dlg._print(False)                         # off Windows: saved as ZPL, nothing marked
 from diagold.services import documents
 check("zpl file saved", any(documents.PRINT_DIR.glob("tags_*.zpl")), True)

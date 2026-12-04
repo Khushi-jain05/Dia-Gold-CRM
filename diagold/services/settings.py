@@ -269,10 +269,15 @@ SETTINGS_TREE: tuple[Setting, ...] = (
             "Zebra label = each tag sent to the label printer in ZPL (as the old software); "
             "List = the tag list printed as a page on any printer",
             (("zpl", "Zebra label (ZPL)"), ("page", "List on a page"))),
+    Setting("Others", "tag.dpi", "Tag: printer dpi", "choice", "300",
+            "Dots per inch of the Zebra (on its label / Windows printer properties): the "
+            "standard tag is sized for it",
+            (("300", "300 dpi"), ("203", "203 dpi"))),
     Setting("Others", "tag.zpl_template", "Tag: ZPL layout", "text", "",
             "The tag in ZPL with {stock_no} {sku} {job_no} {c_ref} {pcs} {gross} {net} {dia} "
-            "{polki} {cs} {stones} {price} {price_line} {metal} {size} {huid} {copies} "
-            "filled in. Blank = the standard Dia Gold tag"),
+            "{polki} {cs} {stones} {st1_name} {st1_wt} .. {st3_wt} {price} {price_line} {pr} "
+            "{metal} {size} {huid} {copies} filled in. Blank = the standard Dia Gold tag "
+            "(100 x 13 mm)"),
 )
 
 

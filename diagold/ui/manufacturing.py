@@ -541,7 +541,11 @@ class TagListDialog(QDialog):
     def _zpl(self, rows: list[int]) -> str:
         from diagold.services import settings as _settings
         from diagold.services import tag_print as TP
-        return TP.render_all([self._tag(r) for r in rows], _settings.opt(TP.TEMPLATE),
+        try:
+            dpi = int(_settings.opt(TP.DPI) or 300)
+        except ValueError:
+            dpi = 300
+        return TP.render_all([self._tag(r) for r in rows], _settings.opt(TP.TEMPLATE), dpi,
                              price=self.o_price.isChecked(),
                              detail=self.o_detail.isChecked(), copies=self.copies.value())
 
