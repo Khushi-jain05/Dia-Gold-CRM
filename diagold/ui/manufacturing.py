@@ -1444,16 +1444,11 @@ class ItemSearchWidget(_Screen):
             _info(self, "Costing Sheet", f"Saved {path}")
 
     def tag_print(self) -> None:
+        # The piece on screen only, as in the old Item Search (3 Dec video) -
+        # a transfer's whole list is printed from MFG Transfer.
         iid = self._current()
         if iid is None:
             return
-        with SessionLocal() as s:
-            it = s.get(StockItem, iid)
-            line_transfer = mfg.item_detail(s, it)["transfer"]
-        if line_transfer is not None:
-            TagListDialog(line_transfer.id, self).exec()
-            return
-        # A piece bought in or loaded as opening stock: its own tag.
         with SessionLocal() as s:
             dlg = TagListDialog(None, self)
             dlg._add_items(s, [s.get(StockItem, iid)])
