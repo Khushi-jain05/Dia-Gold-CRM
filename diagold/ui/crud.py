@@ -165,6 +165,9 @@ class ChildSpec:
     order_by: str | None = None
     summary: Callable[[list[dict]], str] | None = None
     row_template: dict[str, Any] = field(default_factory=dict)
+    # Cells a new row takes from the row above (5 Dec video: the karigar's
+    # Location typed once, not on every stone line).
+    carry: tuple[str, ...] = ()
     default_rows: list[dict] = field(default_factory=list)
     # An append-only log: rows already saved are shown read-only and are
     # never rewritten, only added to.
@@ -542,13 +545,23 @@ class ChildTableEditor(QWidget):
         bar.addWidget(self.summary, 1)
         self.btn_add = QPushButton("Add row")
         self.btn_remove = QPushButton("Remove row")
-        self.btn_add.clicked.connect(lambda: self.add_row(dict(spec.row_template)))
+        self.btn_add.clicked.connect(lambda: self.add_row(self._new_row_values()))
         self.btn_remove.clicked.connect(self._remove_row)
         bar.addWidget(self.btn_add)
         bar.addWidget(self.btn_remove)
         outer.addLayout(bar)
 
     # -- rows ------------------------------------------------------------
+    def _new_row_values(self) -> dict:
+        """A new row: the template, and the carried cells of the last row."""
+        values = dict(self.spec.row_template)
+        last = self.table.rowCount() - 1
+        for name in self.spec.carry:
+            v = self.cell_value(last, name) if last >= 0 else None
+            if v not in (None, ""):
+                values[name] = v
+        return values
+
     def add_row(self, values: dict | None = None) -> None:
         values = values or {}
         r = self.table.rowCount()

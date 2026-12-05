@@ -255,7 +255,7 @@ def voucher_spec(vr_type: str) -> CrudSpec:
                               summary=_summary(vt.material), height=200,
                               row_template={"mt_type": "Actual",
                                             "unit": "Gms" if metal else "Cts"},
-                              fields=line_fields)),
+                              carry=("location_id",), fields=line_fields)),
     ]
     def print_voucher(widget, selected) -> None:
         """Print the selected voucher to PDF (28 Sept T-01: every voucher prints)."""

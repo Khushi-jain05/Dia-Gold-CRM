@@ -1887,6 +1887,23 @@ def _stone_issue_delete(issue, session) -> None:
     production.delete_stone_issue(session, issue)
 
 
+def _stone_issue_job_picked(form, job_id) -> None:
+    """"Inventory Already Issued on this JobNo..." (old software, 5 Dec video):
+    a new Stone Issue on a job that already has one says so - and goes on."""
+    if not job_id or getattr(form, "instance", None) is not None:
+        return
+    from PySide6.QtWidgets import QMessageBox
+    with SessionLocal() as s:
+        vrs = list(s.scalars(select(StoneIssue.vr_no).where(StoneIssue.job_id == job_id)
+                             .order_by(StoneIssue.vr_no)))
+    if vrs and getattr(form, "_issued_told", None) != job_id:
+        form._issued_told = job_id
+        QMessageBox.information(form, "Stone Issue",
+                                "Stones already issued on this Job No (Vr "
+                                + ", ".join(str(v) for v in vrs[-5:]) + "). "
+                                "This voucher adds to them.")
+
+
 def _stone_issue_warn(values: dict, children: dict, session) -> str | None:
     """"Stock Negative ... Do You Want To Continue" (12 Oct, Vr 14800) - asked
     when Tools ▸ Option says warn; block refuses at save, allow says nothing."""
@@ -1920,7 +1937,7 @@ _register(CrudSpec(
     fields=[
         Field("vr_no", "Vr No", type="int", readonly=True),
         Field("job_id", "Job No", type="fk", fk_model=Job, fk_label=_job_fk_label,
-              required=True),
+              required=True, on_change=_stone_issue_job_picked),
         Field("vr_date", "Date", type="date", default=date.today, required=True),
         Field("ref_no", "Ref No"),
         Field("account_id", "Account", type="fk", fk_model=Account,
@@ -1939,7 +1956,7 @@ _register(CrudSpec(
               child=ChildSpec(
                   model=StoneIssueLine, fk_attr="issue_id", order_by="sno",
                   summary=_stone_issue_summary, height=190,
-                  row_template={"price_unit": "Cts"},
+                  row_template={"price_unit": "Cts"}, carry=("location_id",),
                   fields=[
                       Field("sno", "SNo", type="int", default=1),
                       # No Job column on the line (19 Nov): every line goes to
