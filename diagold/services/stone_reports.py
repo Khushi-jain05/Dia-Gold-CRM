@@ -444,6 +444,7 @@ def stone_avg_weight_chart(session: Session, date_from: date, date_to: date,
         a[f"{side}_wt"] += abs(_dec(m.weight))
     from diagold.services import polki_chart as PC
     std_chart = PC.chart(session)
+    tol = PC.tolerance(session)
     rows = []
     for sku in session.scalars(select(StoneSku).where(StoneSku.is_active == True)):  # noqa: E712
         group = stone_group_label(session, sku.id, cache=cache)
@@ -453,9 +454,10 @@ def stone_avg_weight_chart(session: Session, date_from: date, date_to: date,
         size = sku.size or (sku.sku_code.rsplit(" ", 1)[-1] if " " in sku.sku_code else "")
         # The SKU's own Wt/Pcs when filled in, else Dia Gold's polki chart.
         own = _dec(sku.wt_per_pcs)
-        std = PC.Standard(size, own, own, -1) if own else (
-            PC.standard_for(std_chart, size, sku.sku_code, sku.stone or "")
-            if group == "POLKI" else None)
+        if group == "POLKI":
+            std, src = PC.sku_standard(session, sku, size, std_chart, cache)
+        else:
+            std, src = (PC.Standard(size, own, own, -1), "SKU") if own else (None, "")
         bp, bw = a.get("bought_pcs", ZERO), a.get("bought_wt", ZERO)
         ip, iw = a.get("issued_pcs", ZERO), a.get("issued_wt", ZERO)
         if std is None and not bp and not ip:
@@ -465,11 +467,11 @@ def stone_avg_weight_chart(session: Session, date_from: date, date_to: date,
         i_avg = (iw / ip).quantize(q4) if ip else None
         b_diff = std.diff_pct(b_avg) if std else None
         i_diff = std.diff_pct(i_avg) if std else None
-        far = any(d is not None and abs(d) > 10 for d in (b_diff, i_diff))
+        far = any(d is not None and abs(d) > tol for d in (b_diff, i_diff))
         rows.append({
             "group": group, "stone": sku.stone or (sku.sku_code.rsplit(" ", 1)[0]),
             "size": size, "sku": sku.sku_code, "chart": std.text if std else "",
-            "chart_from": ("SKU" if own else "CHART") if std else "",
+            "chart_from": src,
             "bought_pcs": int(bp), "bought_wt": bw, "bought_avg": b_avg, "bought_diff": b_diff,
             "issued_pcs": int(ip), "issued_wt": iw, "issued_avg": i_avg, "diff_pct": i_diff,
             "_negative": far,

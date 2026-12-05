@@ -2221,8 +2221,8 @@ def build_specs() -> dict[str, ReportSpec]:
                  "POLKI WEIGHT sheet; Tools > Option > Stone: Polki weight chart), or the Wt/Pcs "
                  "on the Stone SKU master when that is filled (FROM = SKU). PUR AVG and ISS AVG "
                  "are the weight per piece actually purchased / issued in the period (ct); a "
-                 "range counts as 0% anywhere inside it. Red: purchase or issue more than 10% "
-                 "off the chart. Tick All stones for every group."),
+                 "range counts as 0% anywhere inside it. Red: purchase or issue more than the "
+                 "tolerance off the chart (15%; Tools > Option > Stone: Polki weight tolerance %). Tick All stones for every group."),
         "stone_summary": ReportSpec(
             key="stone_summary", title="Stone Summary",
             columns=static([Col("location", "LOCATION"), Col("group", "GROUP"),

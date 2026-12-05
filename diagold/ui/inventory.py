@@ -100,11 +100,18 @@ def voucher_spec(vr_type: str) -> CrudSpec:
             return err
 
     def warn(values: dict, children: dict, session) -> str | None:
+        msgs = []
         short = INV.shortfalls(session, vr_type, children.get("lines", []),
                                bool(values.get("is_opening")))
-        if not short or INV.negative_mode(session) != "warn":
-            return None
-        return "This takes stock below zero:\n" + "\n".join(short)
+        if short and INV.negative_mode(session) == "warn":
+            msgs.append("This takes stock below zero:\n" + "\n".join(short))
+        if vr_type in ("stone_purchase", "stone_issue"):
+            # Polki weight per piece against their chart (5 Dec).
+            from diagold.services import polki_chart as PC
+            far = PC.warning(session, children.get("lines", []))
+            if far:
+                msgs.append(far)
+        return "\n\n".join(msgs) or None
 
     def saved(v, _children, session) -> None:
         # A new voucher posts; an edited one takes its old postings out first.

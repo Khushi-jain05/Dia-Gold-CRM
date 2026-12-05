@@ -269,6 +269,9 @@ SETTINGS_TREE: tuple[Setting, ...] = (
             "Standard weight of one polki per chalni size, as size=weight; ... (a range "
             "0.45-0.49 or 1.50+ allowed) - the Polki Avg Weight Chart compares with it. Blank = "
             "Dia Gold's POLKI WEIGHT sheet (6-8=0.03 ... KILWAS (1.50)+=1.50+)"),
+    Setting("Others", "stone.polki_tolerance", "Stone: Polki weight tolerance %", "text", "15",
+            "A polki's weight per piece may be this much (%) off the chart; more is red in the "
+            "Polki Avg Weight Chart and asked about when a purchase or issue is saved"),
     Setting("Others", "tag.mode", "Tag: print as", "choice", "zpl",
             "Zebra label = each tag sent to the label printer in ZPL (as the old software); "
             "List = the tag list printed as a page on any printer",

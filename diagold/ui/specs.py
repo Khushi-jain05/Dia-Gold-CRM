@@ -1891,10 +1891,17 @@ def _stone_issue_warn(values: dict, children: dict, session) -> str | None:
     """"Stock Negative ... Do You Want To Continue" (12 Oct, Vr 14800) - asked
     when Tools ▸ Option says warn; block refuses at save, allow says nothing."""
     from diagold.services import inventory as INV
-    if values.get("is_opening") or INV.negative_mode(session) != "warn":
-        return None
-    short = production.stone_issue_shortfalls(session, children.get("lines", []))
-    return ("Stock Negative...\n" + "\n".join(short)) if short else None
+    from diagold.services import polki_chart as PC
+    msgs = []
+    if not values.get("is_opening") and INV.negative_mode(session) == "warn":
+        short = production.stone_issue_shortfalls(session, children.get("lines", []))
+        if short:
+            msgs.append("Stock Negative...\n" + "\n".join(short))
+    # Polki weight per piece against their chart (5 Dec: alert past 15%).
+    far = PC.warning(session, children.get("lines", []))
+    if far:
+        msgs.append(far)
+    return "\n\n".join(msgs) or None
 
 
 _register(CrudSpec(

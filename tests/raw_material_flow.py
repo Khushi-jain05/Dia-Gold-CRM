@@ -86,7 +86,12 @@ with SessionLocal() as s:
     check("issued 20 pcs 1.6 ct -> 0.08", (r["issued_pcs"], r["issued_avg"]), (20, Decimal("0.0800")))
     # Dia Gold's chart (POLKI WEIGHT.xlsx): 12-14 = 0.07 when the SKU has no Wt/Pcs.
     check("chart from their sheet", (r["chart"], r["chart_from"]), ("0.07", "CHART"))
-    check("issued 0.08 vs chart 0.07", (r["diff_pct"], r["_negative"]), (Decimal("14.29"), True))
+    # 5 Dec: 10-15% up or down is fine, past 15% is red.
+    # Issue 14.29% is inside; red only for the purchase (0.165 vs 0.07).
+    check("issued 0.08 vs chart 0.07 within 15%, purchase far -> red",
+          (r["diff_pct"], r["bought_diff"] > 15, r["_negative"]), (Decimal("14.29"), True, True))
+    from diagold.services import polki_chart as PC
+    check("tolerance 15 by default", PC.tolerance(s), Decimal("15"))
     from diagold.services import polki_chart as PC
     c = PC.parse(PC.DEFAULT_TEXT)
     check("30 sizes in their chart", len(c), 30)
@@ -111,7 +116,20 @@ with SessionLocal() as s:
     s.get(StoneSku, s.scalar(select(StoneSku.id).where(StoneSku.sku_code == "POLKI 12-14"))).wt_per_pcs = Decimal("0.0700")
     s.flush()
     r = next(r for r in SR.stone_avg_weight_chart(s, d0, d1) if r["sku"] == "POLKI 12-14")
-    check("issued vs chart %", (r["diff_pct"], r["_negative"]), (Decimal("14.29"), True))
+    check("issued vs chart %", r["diff_pct"], Decimal("14.29"))
+    sid = s.scalar(select(StoneSku.id).where(StoneSku.sku_code == "POLKI 12-14"))
+    check("entry within 15% asks nothing",
+          PC.warning(s, [{"stone_sku_id": sid, "pcs": 10, "weight": "0.80"}]), None)
+    w = PC.warning(s, [{"stone_sku_id": sid, "pcs": 10, "weight": "0.90"},
+                       {"stone_sku_id": sid, "pcs": 10, "weight": "0.50"},
+                       {"stone_sku_id": sid, "pcs": 0, "weight": "0.50"}])
+    check("entry past 15% asked, up and down", (w or "").count("POLKI 12-14"), 2)
+    check("says how far", "+28.6%" in (w or "") and "-28.6%" in (w or ""), True)
+    from diagold.services import settings as ST
+    ST.set_setting(s, PC.TOL_SETTING, "30")
+    check("tolerance from Option", PC.warning(s, [{"stone_sku_id": sid, "pcs": 10,
+                                                  "weight": "0.90"}]), None)
+    check("report follows it", PC.tolerance(s), Decimal("30"))
     check("SKU Wt/Pcs wins", r["chart_from"], "SKU")
     check("size from the code when blank", next(x["size"] for x in rows if x["sku"] == "POLKI 3"), "3")
     check("all stones wider", len(SR.stone_avg_weight_chart(s, d0, d1, True)) > len(rows), True)

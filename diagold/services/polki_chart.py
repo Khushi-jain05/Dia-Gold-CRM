@@ -15,6 +15,9 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
 SETTING = "stone.polki_chart"
+TOL_SETTING = "stone.polki_tolerance"
+# 5 Dec: "weight me 10-15% up down tak to chal sakta hai, iske upar ho to alert".
+DEFAULT_TOLERANCE = Decimal("15")
 
 # As in their Excel, in its order.
 DEFAULT_TEXT = (
@@ -106,6 +109,67 @@ def chart(session=None) -> dict[str, Standard]:
         except ValueError:
             pass                      # a broken setting never stops the report
     return parse(DEFAULT_TEXT)
+
+
+def tolerance(session=None) -> Decimal:
+    """How far (%) a weight per piece may be off the chart before it is red /
+    asked about (Tools > Option; 15 when blank or not a number)."""
+    from diagold.services import settings
+    try:
+        v = Decimal(str(settings.opt(TOL_SETTING, session) or "").strip().rstrip("%"))
+        return v if v >= 0 else DEFAULT_TOLERANCE
+    except InvalidOperation:
+        return DEFAULT_TOLERANCE
+
+
+def sku_standard(session, sku, size: str = "", chart_: dict | None = None,
+                 cache: dict | None = None) -> tuple[Standard | None, str]:
+    """A Stone SKU's standard weight per piece and where it comes from: its own
+    Wt/Pcs ("SKU") when filled in, else the polki chart ("CHART") - polki only."""
+    from diagold.services.production import stone_group_label
+    own = Decimal(str(sku.wt_per_pcs or 0))
+    if stone_group_label(session, sku.id, cache=cache) != "POLKI":
+        return None, ""
+    if own:
+        return Standard(size or sku.size or "", own, own, -1), "SKU"
+    std = standard_for(chart_ if chart_ is not None else chart(session),
+                       size or "", sku.size or "", sku.sku_code, sku.stone or "")
+    return (std, "CHART") if std else (None, "")
+
+
+def check_lines(session, lines: list[dict]) -> list[str]:
+    """Polki lines whose weight per piece is more than the tolerance off the
+    chart - asked about before saving a purchase or issue (5 Dec)."""
+    from diagold.db.models import StoneSku
+    tol, ch, cache, out = tolerance(session), None, {}, []
+    for r in lines:
+        sku = session.get(StoneSku, r.get("stone_sku_id")) if r.get("stone_sku_id") else None
+        try:
+            pcs = Decimal(str(r.get("pcs") or 0))
+            wt = Decimal(str(r.get("weight") or 0))
+        except InvalidOperation:
+            continue
+        if sku is None or pcs <= 0 or wt <= 0:
+            continue
+        if ch is None:
+            ch = chart(session)
+        std, _src = sku_standard(session, sku, str(r.get("size") or ""), ch, cache)
+        if std is None:
+            continue
+        avg = (wt / pcs).quantize(Decimal("0.0001"))
+        d = std.diff_pct(avg)
+        if d is not None and abs(d) > tol:
+            out.append(f"{sku.sku_code}: {int(pcs)} pcs {wt:.3f} ct = {avg} ct/pc, "
+                       f"chart {std.text} ({d:+.1f}%)")
+    return out
+
+
+def warning(session, lines: list[dict]) -> str | None:
+    far = check_lines(session, lines)
+    if not far:
+        return None
+    return (f"Polki weight more than {tolerance(session):g}% off the chart:\n"
+            + "\n".join(far))
 
 
 def standard_for(chart_: dict[str, Standard], *names: str) -> Standard | None:
