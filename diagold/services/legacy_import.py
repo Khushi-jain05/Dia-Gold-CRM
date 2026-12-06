@@ -19,8 +19,10 @@ Rules, the same as every import in this app:
 
 Legacy tables are named by number; what each holds was read off the data:
 999999911 accounts, 999999991 Product SKUs, 999999992 SKU stones,
-999999995 SKU labour, 888888811/12/13/15 opening ready stock (voucher /
-piece / stones / labour).
+999999995 SKU labour, 888888811/12/13/15 ready stock in (voucher / piece /
+stones / labour; FOT RO opening, MF made, RP bought), 888888821/22 sales and
+approvals out (S, A, RI) and back (AR, SR), StoneBalance / MetalBalance the
+stone and metal ledgers. ReadyIds is only the year-opening list.
 """
 from __future__ import annotations
 
@@ -54,7 +56,7 @@ class Legacy:
     """A read-only view of the restored legacy database."""
 
     def __init__(self, server: str, database: str = "Diagold26", user: str = "",
-                 password: str = "", port: int | None = None) -> None:
+                 password: str = "", port: int | None = None, alias: str = "") -> None:
         import pymssql
         kw: dict[str, Any] = {"server": server, "database": database, "charset": "utf8",
                               "login_timeout": 15}
@@ -63,7 +65,9 @@ class Legacy:
         if port:
             kw["port"] = port
         self.conn = pymssql.connect(**kw)
-        self.database = database
+        # A backup restored under another name (Diagold26_1204 for a test)
+        # is read as the database it is a copy of.
+        self.database = alias or database
 
     def rows(self, sql: str) -> list[dict[str, Any]]:
         cur = self.conn.cursor(as_dict=True)
@@ -879,6 +883,8 @@ class _OpeningStep:
             _OpeningStep.ready_stock(imp, as_of)
         finally:
             settings.set_setting(imp.s, "stock.refuse_tag_zero", guard)
+        _OpeningStep.approvals(imp)
+        _OpeningStep.reconcile(imp)
         _OpeningStep.stones(imp, as_of)
         _OpeningStep.metals(imp, as_of)
         _OpeningStep.parties(imp)
@@ -893,17 +899,29 @@ class _OpeningStep:
             ("ColorMaster", "ColorID", "ColorCode"), ("ItemSizeMaster", "ItemSizeID", "ItemSizeName"),
             ("SizeMaster", "SizeID", "SizeName"), ("UnitMaster", "UnitID", "UnitName"),
             ("StoneSkuMaster", "StoneskuID", "StoneSkuName"))}
-        in_stock = {r["JID"] for r in L.table("ReadyIds")}
+        # What is in stock now, worked out as the legacy stock report does
+        # (ReadyIds is only the year-opening list, made 31 Mar): each piece
+        # in, less sales / approvals out, plus their returns.
+        balance = _OpeningStep.balances(L)
+        out_on = _OpeningStep.pending_approvals(L)
+        keep = {j for j, p in balance.items() if p > 0} | {r["JewelleryID"] for r in out_on}
         pieces: dict[Any, list[dict]] = {}
         for r in L.table("888888812", order="MasterID, RowID"):
-            if r["JewelleryID"] in in_stock:
+            if r["JewelleryID"] in keep:
+                pcs = balance.get(r["JewelleryID"], 0)
+                if pcs <= 0:                      # out on approval: its pieces out
+                    pcs = sum(whole(a["pend"]) for a in out_on
+                              if a["JewelleryID"] == r["JewelleryID"])
+                r = dict(r, Pcs=pcs)
                 pieces.setdefault(r["MasterID"], []).append(r)
         stones: dict[Any, list[dict]] = {}
         for r in L.table("888888813", order="JewelleryID, SrlNo"):
             stones.setdefault(r["JewelleryID"], []).append(r)
-        vouchers = [v for v in L.table("888888811", "FOT = 'RO'", order="MasterID")
+        # Opening (RO), made in the factory (MF) and bought ready (RP).
+        vouchers = [v for v in L.table("888888811", "FOT IN ('RO', 'MF', 'RP')",
+                                       order="MasterID")
                     if v["MasterID"] in pieces]
-        res = imp._res("888888811/12/13 (opening ready stock)",
+        res = imp._res("888888811/12/13 (ready stock now)",
                        [p for v in vouchers for p in pieces[v["MasterID"]]])
         locs, metals = imp.ids.get("location", {}), imp.ids.get("metal", {})
         skus = {int(lid): t for (k, lid), t in imp._links.items() if k == "sku"}
@@ -943,11 +961,11 @@ class _OpeningStep:
             try:
                 with s.begin_nested():
                     vr = sales.post_ready(s, "rp_opening", {
-                        "vr_date": as_of, "ref_no": f"Legacy RO {v['VrNo']}",
+                        "vr_date": as_of, "ref_no": f"Legacy {text(v['FOT'])} {v['VrNo']}",
                         "remark": text(v["Remark"]) or "Opening from the legacy system"},
                         [{k: x for k, x in ln.items() if k != "_jid"} for ln in lines])
             except ProductionError as exc:
-                res.skipped.append(f"RO {v['VrNo']}: {exc}")
+                res.skipped.append(f"{text(v['FOT'])} {v['VrNo']}: {exc}")
                 continue
             items = [s.get(StockItem, line.stock_item_id) for line in vr.lines]
             for item in items:          # off the numbers post_ready gave, first
@@ -966,12 +984,167 @@ class _OpeningStep:
             res.added += len(lines)
             s.flush()
 
+    # Legacy stock report, as JewelleryERP.exe works it out: a piece's pcs in
+    # (888888812) less what went out - a sale or approval that is not off an
+    # earlier line (BaseRowID 0), a ready issue (RI) - plus approval / sale
+    # returns (AR, SR), less returned to the karigar (811 RT) and 555 Etype 6.
+    BALANCE_SQL = """
+        SELECT r.JewelleryID jid, r.Pcs - ISNULL(o.p, 0) - ISNULL(t.p, 0) - ISNULL(o2.p, 0) bal
+        FROM [888888812] r
+        LEFT JOIN (SELECT d.JewelleryID, SUM(CASE WHEN m.FOT IN ('AR', 'SR') THEN -d.Pcs
+                                                  ELSE d.Pcs END) p
+                   FROM [888888821] m JOIN [888888822] d ON d.MasterID = m.MasterID
+                   WHERE (m.FOT IN ('S', 'A') AND d.BaseRowID = 0)
+                      OR m.FOT IN ('AR', 'SR', 'RI')
+                   GROUP BY d.JewelleryID) o ON o.JewelleryID = r.JewelleryID
+        LEFT JOIN (SELECT b.JewelleryID, SUM(b.Pcs) p FROM [888888811] a
+                   JOIN [888888812] b ON a.MasterID = b.MasterID WHERE a.FOT = 'RT'
+                   GROUP BY b.JewelleryID) t ON t.JewelleryID = r.JewelleryID
+        LEFT JOIN (SELECT b.JewelleryID, SUM(b.Pcs) p FROM [555555551] a
+                   JOIN [555555552] b ON a.MasterID = b.MasterID WHERE b.Etype = 6
+                   GROUP BY b.JewelleryID) o2 ON o2.JewelleryID = r.JewelleryID"""
+
+    # Approval lines still out: an A line less what came back (AR) or was
+    # sold off it (S), both pointing at it by BaseRowID.
+    PENDING_SQL = """
+        SELECT a.*, m.VrNo, m.VrDate, m.LedgerID, m.Remark mremark, m.RefNo,
+               a.Pcs - ISNULL(b.p, 0) pend
+        FROM [888888822] a JOIN [888888821] m ON m.MasterID = a.MasterID
+        LEFT JOIN (SELECT d.BaseRowID, SUM(d.Pcs) p FROM [888888822] d
+                   JOIN [888888821] mm ON mm.MasterID = d.MasterID
+                   WHERE mm.FOT IN ('AR', 'S') AND d.BaseRowID <> 0
+                   GROUP BY d.BaseRowID) b ON b.BaseRowID = a.RowID
+        WHERE m.FOT = 'A' AND a.Pcs - ISNULL(b.p, 0) > 0
+        ORDER BY m.VrDate, m.VrNo, a.RowID"""
+
+    @staticmethod
+    def closing(L, kind: str) -> list[dict]:
+        """Stone / metal now per location, summed from the legacy's running
+        ledger (StoneBalance / MetalBalance) - the *BalanceClosing tables are
+        only as fresh as the last time a report refilled them. The value is
+        theirs, in proportion to the weight."""
+        if kind == "stone":
+            keys, ledger, closing, t = ("SskuID", "SizeID", "LotNo", "Type", "LocationID"), \
+                "StoneBalance", "StoneBalanceClosing", "Type"
+        else:
+            keys, ledger, closing, t = ("MetalID", "ColorID", "MtType", "LocationID"), \
+                "MetalBalance", "MetalBalanceClosing", "MtType"
+        cols = ", ".join(f"ISNULL([{k}], '') [{k}]" if k in ("LotNo", t) else f"[{k}]"
+                         for k in keys)
+        group = ", ".join(f"ISNULL([{k}], '')" if k in ("LotNo", t) else f"[{k}]" for k in keys)
+        rows = L.rows(f"SELECT {cols}, SUM(ISNULL(inwardWeight, 0) - ISNULL(OutwardWeight, 0)) "
+                      f"ClWeight, SUM(ISNULL(inwardPcs, 0) - ISNULL(OutwardPcs, 0)) ClPcs "
+                      f"FROM [{ledger}] GROUP BY {group} "
+                      f"HAVING SUM(ISNULL(inwardWeight, 0) - ISNULL(OutwardWeight, 0)) <> 0 "
+                      f"OR SUM(ISNULL(inwardPcs, 0) - ISNULL(OutwardPcs, 0)) <> 0 "
+                      f"ORDER BY [LocationID], [{keys[0]}]")
+        k = lambda r: tuple(text(r.get(x)) if x in ("LotNo", t) else r.get(x) for x in keys)  # noqa: E731
+        their = {}
+        for r in L.table(closing):
+            their[k(r)] = (num(r["ClWeight"]), num(r["clvalue"]))
+        for r in rows:
+            cw, cv = their.get(k(r), (ZERO, ZERO))
+            r["clvalue"] = (cv * num(r["ClWeight"]) / cw).quantize(Decimal("0.01")) if cw else ZERO
+        return rows
+
+    @staticmethod
+    def reconcile(imp: "Importer") -> None:
+        """Legacy's stock and approvals beside what is here now - read on the
+        report at cut-over; the two must be the same."""
+        from diagold.db.models import StockItem
+        L, s = imp.L, imp.s
+        bal = _OpeningStep.BALANCE_SQL
+        pend = _OpeningStep.PENDING_SQL.rsplit("ORDER BY", 1)[0]
+        lg = L.rows(f"SELECT COUNT(*) n, SUM(z.bal) pcs, SUM(r.GrossWt) g FROM ({bal}) z "
+                    f"JOIN [888888812] r ON r.JewelleryID = z.jid WHERE z.bal > 0")[0]
+        la = L.rows(f"SELECT COUNT(*) n, SUM(pend) pcs, COUNT(DISTINCT LedgerID) parties "
+                    f"FROM ({pend}) z")[0]
+        here = {st: s.execute(select(func.count(), func.sum(StockItem.pcs),
+                                     func.sum(StockItem.gross_wt),
+                                     func.count(func.distinct(StockItem.holder_account_id)))
+                              .where(StockItem.status == st)).one()
+                for st in ("in_stock", "on_approval")}
+        st, ap = here["in_stock"], here["on_approval"]
+        ok = (whole(lg["n"]) == st[0] and whole(lg["pcs"]) == int(st[1] or 0)
+              and whole(la["n"]) == ap[0] and whole(la["pcs"]) == int(ap[1] or 0))
+        imp.report.notes.append(
+            ("CHECK OK" if ok else "CHECK - DIFFERENT, look before going live") + ": "
+            f"in stock legacy {whole(lg['n'])} pieces / {whole(lg['pcs'])} pcs / "
+            f"{num(lg['g']):.3f} g, here {st[0]} / {int(st[1] or 0)} / {num(st[2]):.3f} g; "
+            f"on approval legacy {whole(la['n'])} lines / {whole(la['pcs'])} pcs with "
+            f"{whole(la['parties'])} parties, here {ap[0]} / {int(ap[1] or 0)} / {ap[3]}.")
+
+    @staticmethod
+    def balances(L) -> dict[Any, int]:
+        return {r["jid"]: whole(r["bal"]) for r in L.rows(_OpeningStep.BALANCE_SQL)}
+
+    @staticmethod
+    def pending_approvals(L) -> list[dict]:
+        return L.rows(_OpeningStep.PENDING_SQL)
+
+    @staticmethod
+    def approvals(imp: "Importer") -> None:
+        """Pieces out on approval at cut-over: an approval voucher to the same
+        party, with the legacy Vr No and date, so the approval return or the
+        sale off it is entered here as usual."""
+        from diagold.db.models import ReadyVoucher, StockItem
+        from diagold.services import sales
+        from diagold.services.production import ProductionError
+        L, s = imp.L, imp.s
+        rows = _OpeningStep.pending_approvals(L)
+        res = imp._res("888888821/22 (out on approval now)", rows)
+        parties = imp.ids.get("account", {})
+        by_vr: dict[Any, list[dict]] = {}
+        for r in rows:
+            by_vr.setdefault(r["MasterID"], []).append(r)
+        for mid, lines in by_vr.items():
+            head = lines[0]
+            if imp.linked(ReadyVoucher, "approval_out", int(mid)):
+                res.matched += len(lines)
+                continue
+            party = parties.get(head["LedgerID"])
+            if party is None:
+                res.skipped.append(f"Approval {head['VrNo']}: party {head['LedgerID']} not loaded")
+                continue
+            items, out = [], []
+            for r in lines:
+                item = imp.linked(StockItem, "stock_item", int(r["JewelleryID"]))
+                if item is None:
+                    res.skipped.append(f"Approval {head['VrNo']} Stock ID {r['JewelleryID']}: "
+                                       "the piece is not in the ready stock loaded")
+                    continue
+                items.append(item)
+                out.append({"stock_item_id": item.id, "pcs": whole(r["pend"]),
+                            "gross_wt": num(r["GrossWt"]), "net_wt": num(r["NetWt"]),
+                            "fine_wt": num(r["FineWt"]), "metal_rate": num(r["MetalRate"]),
+                            "metal_amount": num(r["MetalAmount"]),
+                            "stone_amount": num(r["StoneAmount"]),
+                            "setting_amount": num(r["SettingAmount"]), "labour": num(r["Labour"]),
+                            "total": num(r["TotalValue"]), "remark": text(r["Remarks"])})
+            if not out:
+                continue
+            try:
+                with s.begin_nested():
+                    vr = sales.post_ready(s, "rs_approval", {
+                        "vr_date": head["VrDate"].date() if hasattr(head["VrDate"], "date")
+                        else head["VrDate"], "account_id": party.id,
+                        "ref_no": text(head["RefNo"]) or f"Legacy A {head['VrNo']}",
+                        "remark": text(head["mremark"]) or "Out on approval in the legacy system"},
+                        out)
+                    vr.vr_no = int(head["VrNo"])
+                    s.flush()
+            except (ProductionError, Exception) as exc:  # noqa: BLE001 - listed, not fatal
+                res.skipped.append(f"Approval {head['VrNo']}: {exc}")
+                continue
+            imp.link("approval_out", int(mid), vr)
+            res.added += len(out)
+
     @staticmethod
     def stones(imp: "Importer", as_of) -> None:
         from diagold.services.production import post_opening_stock
         L, s = imp.L, imp.s
-        rows = L.table("StoneBalanceClosing", order="LocationID, SskuID, SizeID")
-        res = imp._res("StoneBalanceClosing (opening stones)", rows)
+        rows = _OpeningStep.closing(L, "stone")
+        res = imp._res("StoneBalance (stones now)", rows)
         size_name = {r["SizeID"]: text(r["SizeName"]) for r in L.table("SizeMaster")}
         masters, locs = imp.ids.get("stone_sku", {}), imp.ids.get("location", {})
         rows_by_size = {}
@@ -1021,8 +1194,8 @@ class _OpeningStep:
         from diagold.db.models import InvVoucher, InvVoucherLine
         from diagold.services import inventory as INV
         L, s = imp.L, imp.s
-        rows = L.table("MetalBalanceClosing", order="LocationID, MetalID")
-        res = imp._res("MetalBalanceClosing (opening metal)", rows)
+        rows = _OpeningStep.closing(L, "metal")
+        res = imp._res("MetalBalance (metal now)", rows)
         metals, locs = imp.ids.get("metal", {}), imp.ids.get("location", {})
         colour = {r["ColorID"]: text(r["ColorCode"]) for r in L.table("ColorMaster")}
         per_loc: dict[Any, list[dict]] = {}

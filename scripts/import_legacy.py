@@ -29,6 +29,9 @@ def main() -> int:
     ap.add_argument("--server", required=True, help="host or host\\instance of the legacy SQL Server")
     ap.add_argument("--port", type=int, default=None)
     ap.add_argument("--database", default="Diagold26")
+    ap.add_argument("--as", dest="alias", default="",
+                    help="the database this backup is a copy of, when restored under "
+                         "another name (e.g. --database Diagold26_1204 --as Diagold26)")
     ap.add_argument("--user", default="")
     ap.add_argument("--password", default="")
     ap.add_argument("--dry-run", action="store_true", help="report only, change nothing")
@@ -43,7 +46,7 @@ def main() -> int:
 
     print(f"Target database: {DB_LABEL}")
     init_db()
-    legacy = LI.Legacy(a.server, a.database, a.user, a.password, a.port)
+    legacy = LI.Legacy(a.server, a.database, a.user, a.password, a.port, a.alias)
     try:
         with SessionLocal() as s:
             as_of = (datetime.strptime(a.openings, "%d-%m-%Y").date()
